@@ -40,6 +40,8 @@ PANEL_ORDER = (
     "host.fingerprint",
     "xhttp.padding",
     "xhttp.uplink_get",
+    "xui.fingerprint",
+    "xui.padding",
     "xui.links_domain",
     "panel.portal",
     "xui.panel_hide",
@@ -75,7 +77,11 @@ IMPLEMENTED = {
     "panel.portal",
     "xui.panel_hide",
     "xui.links_domain",
+    "xui.fingerprint",
+    "xui.padding",
 }
+# K34: fixes of 3x-ui inbounds; the plan item names them by tag, as the finding does.
+XUI_INBOUND_FIXES = {"xui.fingerprint", "xui.padding"}
 ACCESS_FIXES = {"ssh.key_only", "ssh.port", "hostkeys.regenerate", "ssh.panel_only"}
 RISK_RANK = {"high": 0, "medium": 1, "low": 2, "info": 3}
 
@@ -265,6 +271,8 @@ def panel_item(items: dict, finding: Finding, data: CheckInput) -> None:
             hosts, paired = template_hosts(data, ref)
             item.params = {"template": ref, "name": finding["evidence"].get("template", ""),
                            "hosts": hosts, "paired": paired}  # fmt: skip
+        if finding["fixId"] in XUI_INBOUND_FIXES:
+            item.params = {"inbounds": list(finding["evidence"].get("inbounds") or [])}
         items[key] = item
     elif RISK_RANK[finding["risk"]] < RISK_RANK[item.risk]:
         item.risk = finding["risk"]

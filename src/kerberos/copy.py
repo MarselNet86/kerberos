@@ -729,6 +729,30 @@ TEXT: dict[str, str] = {
     "check.host.fingerprint.threat": (
         "Соединение клиента не похоже на браузер, и его проще отличить от обычного трафика"
     ),
+    # K34: the fingerprint and the XHTTP padding of 3x-ui inbounds
+    "check.xui.fingerprint.title": "Ссылки клиентов не маскируют клиента под браузер: {inbounds}",
+    "check.xui.fingerprint.threat": (
+        "Соединение клиента не похоже на браузер, и его проще отличить от обычного трафика"
+    ),
+    "check.xui.fingerprint.how": (
+        "KERBEROS ставит инбаунду отпечаток chrome или firefox; клиенты получат его со "
+        "следующим обновлением подписки"
+    ),
+    "check.xui.fingerprint.short": "клиент не похож на браузер",
+    "fix.xui.fingerprint.label": "Отпечаток браузера в ссылках клиентов",
+    "fix.xui.fingerprint.short": "маскировка клиента под браузер",
+    "check.xui.padding.title": "У XHTTP нет своего паддинга: {inbounds}",
+    "check.xui.padding.threat": "Размеры запросов складываются в узнаваемую сигнатуру",
+    "check.xui.padding.how": (
+        "KERBEROS ставит инбаунду свой паддинг; сервер и ссылки клиентов берут его из одного места"
+    ),
+    "check.xui.padding.manual": (
+        "паддинг, настроенный частично, правят в настройках инбаунда; 3x-ui до v3.0 не "
+        "передаёт паддинг в ссылки клиентов — сначала обновите панель"
+    ),
+    "check.xui.padding.short": "нет паддинга XHTTP",
+    "fix.xui.padding.label": "Паддинг XHTTP в инбаунде и в ссылках клиентов",
+    "fix.xui.padding.short": "паддинг XHTTP",
     "check.dpi.fragment.title": "Фрагментация ClientHello не нужна",
     "check.dpi.fragment.threat": "",
     "check.dpi.fragment.how": "со своим доменом SNI совпадает с IP: резать нечего",

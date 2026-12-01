@@ -33,6 +33,8 @@ PANEL_FIXES = {
     "xhttp.uplink_get",
     "xui.reality",
     "xui.links_domain",
+    "xui.fingerprint",
+    "xui.padding",
 }
 
 
@@ -129,6 +131,10 @@ def undo(client: PanelClient, change: dict,
             from kerberos.fixes import xui_links
 
             return xui_links.undo(client, change, ask)
+        if fix_id in ("xui.fingerprint", "xui.padding"):
+            from kerberos.fixes import xui_inbounds
+
+            return xui_inbounds.undo(client, change, ask)
         if fix_id == "xhttp.uplink_get":
             return undo_uplink(client, change)
         if fix_id == "xhttp.padding":
@@ -379,12 +385,16 @@ def undo_xui_reality(client: Any, change: dict,
     if before is None:
         # The snapshot is saved before anything is written: without one, nothing was.
         return "no_snapshot" if change["details"].get("writtenPath") else None
+    from kerberos.fixes.xui_inbounds import comparable
+
     written = load_snapshot(change["details"].get("writtenPath")) or {}
     edited, currents = {}, {}
     for ident, stream in before.items():
         current = currents[ident] = client.inbound(int(ident))["streamSettings"]
         mine = written.get(ident)
-        if mine is not None and current not in (mine, stream):
+        # KERBEROS's own fingerprint and padding (K34) are no edit of Reality.
+        if mine is not None and comparable(current) not in (comparable(mine),
+                                                            comparable(stream)):  # fmt: skip
             edited[ident] = (mine, current)
     if edited:
         mine = {k: v[0].get("realitySettings") for k, v in edited.items()}

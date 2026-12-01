@@ -26,6 +26,8 @@ PANEL_ITEMS = {
     "xhttp.padding",
     "xhttp.uplink_get",
     "xui.links_domain",
+    "xui.fingerprint",
+    "xui.padding",
 }
 PING_TYPE = "proxy-head"
 
@@ -148,6 +150,8 @@ class PanelFixes:
             "xhttp.padding": self.padding,
             "xhttp.uplink_get": self.uplink,
             "xui.links_domain": self.links_domain,
+            "xui.fingerprint": self.xui_inbounds,
+            "xui.padding": self.xui_inbounds,
         }[item.fix_id]
         self.engine.event("backup", item, "running")
         self.current = None
@@ -256,6 +260,19 @@ class PanelFixes:
         targets = self.guarded(change, lambda: xui_links.on_ip(self.client,
                                                                self.session.snapshot))  # fmt: skip
         xui_links.write(self.client, change, targets, domain, self.engine.save)
+        return change
+
+    def xui_inbounds(self, item: Any) -> Change:
+        """K34: the client fingerprint or the XHTTP padding of 3x-ui inbounds (§7.6)."""
+        from kerberos.fixes import xui_inbounds
+
+        change = self.change(item.fix_id, item.target,
+                             {"inbounds": list(item.params.get("inbounds") or [])})  # fmt: skip
+        node = self.session.snapshot.nodes[0] if self.session.snapshot.nodes else None
+        rng = random.Random(item.fix_id) if self.env.demo else random.SystemRandom()
+        xui_inbounds.write(self.client, change, self.engine.store, self.engine.run["runId"],
+                           self.engine.save, address=node.address if node else "",
+                           rng=rng)  # fmt: skip
         return change
 
     def reserve(self, item: Any) -> Change:
@@ -414,6 +431,10 @@ class PanelFixes:
                 from kerberos.fixes import xui_links
 
                 return xui_links.matches(self.client, change)
+            if item.fix_id in ("xui.fingerprint", "xui.padding"):
+                from kerberos.fixes import xui_inbounds
+
+                return xui_inbounds.matches(self.client, change)
             if item.fix_id == "sub.ping_type":
                 headers = self.client.sub_settings().headers
                 return any(k.lower() == "ping-type" for k in headers)
