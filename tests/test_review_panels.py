@@ -9,7 +9,7 @@ from kerberos.panel.xui_fake import raw_inbound
 
 X_CHOOSE = ["down", "enter"]
 X_LOGIN = typed("admin") + ["enter"] + typed("pw") + ["enter"]
-X_TO_PLAN = X_CHOOSE + X_LOGIN + ["enter", "enter", "enter"]
+X_TO_PLAN = X_CHOOSE + X_LOGIN + ["enter", "enter", "esc"]  # K32: start → S7
 
 
 def xui_inbound(ident, port, protocol, stream, *, listen="", settings=None, enable=True):

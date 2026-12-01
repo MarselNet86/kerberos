@@ -26,7 +26,7 @@ from kerberos.flow import EXIT_OK
 from kerberos.whois import AsInfo
 
 TO_PLAN = login_keys() + ["enter"] + S4_KEYS + ["enter", "enter"]  # S3, S4, admin key
-TO_PLAN += ["enter", "enter", "enter"]  # S4 summary, whois, S6 → S7
+TO_PLAN += ["enter", "enter", "esc"]  # S4 summary, whois, start → S7 (K32)
 APPLY = ["enter", "enter", "enter"]  # the marked fixes: sub.template writes the templates
 
 
@@ -142,7 +142,7 @@ def test_the_fix_writes_a_probe_of_this_panel_and_a_second_run_keeps_it():
     panel.hosts.append({**copy.deepcopy(model), "uuid": str(uuidlib.uuid4()),
                         "remark": "NL Extra", "xrayJsonTemplateUuid": theirs})  # fmt: skip
     written = len([m for m in panel.mutations if "subscription-templates" in m[1]])
-    keys = ["enter", "esc", "enter", "enter"] + APPLY  # a later run: S3, kz-1, S4, S6 → S7
+    keys = ["enter", "esc", "enter", "esc"] + APPLY  # a later run: S3, kz-1, S4, start → S7 (K32)
     app, _term = make_app(keys, panel=panel, nodes=nodes, state=app.env.state, height=46)
     assert app.run("fix") == EXIT_OK
     extra = next(h for h in panel.hosts if h["remark"] == "NL Extra")

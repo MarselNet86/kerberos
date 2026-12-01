@@ -25,7 +25,7 @@ INTRO = ["enter"]  # «Проверка» with no new host key: what S4 installs
 ALL_NODES = S4_KEYS
 QUIT = ["q", "enter"]
 # «Исправление»: S4 with «Мои ключи» and the checklist, its summary, whois, S6 → S7.
-TO_PLAN = TO_S4 + ALL_NODES + ["enter", "enter"] + ["enter", "enter", "enter"]
+TO_PLAN = TO_S4 + ALL_NODES + ["enter", "enter"] + ["enter", "enter", "esc"]  # K32: start → S7
 APPLY = ["enter", "enter", "enter"]  # S7 → consent → accept → S9 Enter
 ROLLBACK = ["enter", "enter", "enter", "x"]  # run, changes, consent; the saved token
 CHOOSE_XUI = ["down", "enter"]  # S2: 3x-ui is the second panel of the demo server
@@ -196,7 +196,7 @@ def test_finalize_lists_what_stays_and_what_goes():
 
 
 def test_3xui_finalize_lists_what_stays_and_what_goes():
-    keys = CHOOSE_XUI + XUI_LOGIN + ["enter", "enter"]  # S4 summary, S6
+    keys = CHOOSE_XUI + XUI_LOGIN + ["enter", "esc"]  # S4 summary, start → S7 (K32)
     keys += ["end", "d"] + list(XUI_DOMAIN) + ["enter"]  # its domain: the last row
     keys += APPLY[:2] + ["enter"] + APPLY[2:]  # K31: the login at the panel's new link
     app, term = make_app(keys, panel_kind=None, height=44)

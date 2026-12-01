@@ -55,10 +55,10 @@ TO_S4_END = login_keys() + ["enter"] + S4_KEYS
 CHECK_S4_END = login_keys() + ["enter"] + S4_KEYS
 TO_S6_CHECK = CHECK_S4_END + ["enter", "enter"]  # S4 summary, whois yes
 # «Исправление»: the admin key («Мои ключи» and its list), S4 summary, whois, S6 → S7.
-TO_PLAN = TO_S4_END + ["enter", "enter"] + ["enter", "enter", "enter"]
+TO_PLAN = TO_S4_END + ["enter", "enter"] + ["enter", "enter", "esc"]  # K32: start → S7
 LAUNCHER = "/opt/kerberos/kerberos"
 XUI_TO_PLAN = ["down", "enter"] + typed("admin") + ["enter"] + typed("pw") + ["enter"]
-XUI_TO_PLAN += ["enter", "enter"]  # S4 summary, S6 → S7
+XUI_TO_PLAN += ["enter", "esc"]  # S4 summary, start → S7 (K32)
 XUI_STEAL = ["end"]  # the own domain of the server: the last row of S7 (K23)
 
 
@@ -155,7 +155,7 @@ def test_finalize_consent_at_80x24_has_its_own_keys():
 
 def test_kerberos_ssh_is_offered_only_with_the_administrator_key():
     # «Создать ключ на сервере панели»: the key exists, so `kerberos ssh` works.
-    keys = TO_S4_END + ["down", "enter", "enter", "enter", "enter"]
+    keys = TO_S4_END + ["down", "enter", "enter", "enter", "esc"]  # K32: start → S7
     keys += on("nl-1", "ssh.port", "space") + ["enter", "enter", "enter"]
     app, term = make_app(keys, height=30, state=short_state())
     assert app.run("fix") == EXIT_OK
@@ -225,7 +225,7 @@ def test_plan_at_80_columns_keeps_the_fix_names_and_explains_the_current_row():
 
 def test_a_blocked_row_can_be_reached_and_tells_why():
     # «Пропустить» the administrator key: «Вход только по ключу» cannot run (§8.5).
-    keys = TO_S4_END + ["down", "down", "enter", "enter", "enter", "enter"]
+    keys = TO_S4_END + ["down", "down", "enter", "enter", "enter", "esc"]  # K32: start → S7
     keys += on_group("access", "right") + ["down"] * 8 + ["esc", "q", "enter"]
     app, term = make_app(keys, state=short_state())
     app.run("fix")
@@ -368,7 +368,8 @@ def test_esc_on_s6_neither_collects_nor_asks_whois_again():
 def test_f_on_s6_goes_on_to_the_plan_on_the_same_data():
     # A token pasted for the check (one KERBEROS made is not asked about, K30): keep it,
     # the admin key, plan, consent, S9.
-    keys = ["f", "enter", "enter", "enter", "enter", "enter", "enter"]
+    # f, the admin key and its list, then the start screen's one button (K32), S9 → menu.
+    keys = ["f", "enter", "enter", "enter", "enter", "enter"]
     start = token_keys() + TO_S6_CHECK[len(login_keys()) :]
     app, term = make_app(start + keys, width=100, height=30, state=short_state())
     code = app.run("check")
@@ -382,7 +383,8 @@ def test_f_on_s6_goes_on_to_the_plan_on_the_same_data():
     assert len([f for f in term.frames if t("s5.whois.question")[:30] in flat(f)]) == 1
     assert seen(term, t("access.admin.choose")), "the administrator key is asked"
     assert seen(term, t("panel.token.readonly")), "a token given for the check is asked about"
-    assert titled(term, "plan.title") and titled(term, "done.title")
+    # K32: `f` goes on to the start screen of one button, and the run ends on S9.
+    assert titled(term, "start.title") and titled(term, "done.title")
 
 
 def test_full_report_on_s6_reads_without_markdown_and_is_masked():

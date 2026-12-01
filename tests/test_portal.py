@@ -33,7 +33,8 @@ LOGIN, PASSWORD = "portaladmin7", "portal-pass-123"
 # the servers, the new SSH port and the holes for scanners, on both panels.
 ONLY_LAST_ROW = ["a", "a", "home"] + ["down"] * 4  # the group «Вход в панель» (K28: +1 group)
 # 3x-ui has no «SSH только с сервера панели» (K28: the panel server is the node itself).
-XUI_LAST_ROW = ["a", "a", "home"] + ["down"] * 3
+# `a` marks everything (watch too); the panel row is marked by default since K31.
+XUI_LAST_ROW = ["a", "home"] + ["down"] * 3
 CREDS = ["p"] + typed(LOGIN) + ["enter"] + typed(PASSWORD) + ["enter"] + typed(PASSWORD)
 CREDS += ["enter"]
 APPLY = ["enter", "enter"]  # S7 → consent, accept
@@ -256,7 +257,7 @@ def test_passwords_the_env_file_can_carry(password, ok):
 
 # -- 3x-ui: its own port and secret path ------------------------------------------------
 XUI_TO_PLAN = ["down", "enter"] + typed("admin") + ["enter"] + typed("pw") + ["enter"]
-XUI_TO_PLAN += ["enter", "enter", "enter"]  # S2, S4 summaries, S6 → S7
+XUI_TO_PLAN += ["enter", "esc"]  # the summary of S4, the start screen → S7 (K32)
 
 
 def xui(extra, height=44, host=None):
@@ -503,7 +504,7 @@ def test_findings_after_a_3x_ui_move_see_no_stray_old_port():
 def test_whole_rollback_on_3x_ui_after_a_panel_move_and_a_self_steal():
     from kerberos.demo.xui import XUI_DOMAIN
 
-    keys = XUI_TO_PLAN + ["a", "a", "end", "d"] + list(XUI_DOMAIN) + ["enter"]
+    keys = XUI_TO_PLAN + ["a", "end", "d"] + list(XUI_DOMAIN) + ["enter"]
     keys += XUI_LAST_ROW[2:] + APPLY + ["enter", "enter"]
     app, _term = make_app(keys, panel_kind=None, height=44)
     assert app.run("fix") == EXIT_OK

@@ -14,7 +14,7 @@ from kerberos.fixes.journal import RunStore
 from kerberos.fixes.plan import build_plan, free_site_seed
 
 TO_PLAN = login_keys() + ["enter"] + S4_KEYS + ["enter", "enter"]  # S3, S4, admin key
-TO_PLAN += ["enter", "enter", "enter"]  # S4 summary, whois, S6 → S7
+TO_PLAN += ["enter", "enter", "esc"]  # S4 summary, whois, start → S7 (K32)
 MINE = {"mode": "mine", "keys": ["ssh-ed25519 AAAA admin@laptop"]}
 
 

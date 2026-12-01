@@ -12,7 +12,7 @@ from kerberos.nodes.transport import NodeAgentError
 
 # Same keys as tests/test_fix_flow.py and tests/test_ssh_port_flow.py.
 TO_PLAN = login_keys() + ["enter"] + S4_KEYS + ["enter", "enter"]  # S3, S4, admin key
-TO_PLAN += ["enter", "enter", "enter"]  # S4 summary, whois, S6 → S7
+TO_PLAN += ["enter", "enter", "esc"]  # S4 summary, whois, start → S7 (K32)
 DEFAULT_APPLY = ["enter", "enter", "enter"]  # S7 → consent → accept, S9
 
 
@@ -163,7 +163,7 @@ def test_old_port_closed_at_the_hoster_keeps_the_new_port():
 
 # 3x-ui (§7.6): KERBEROS reaches this server on 127.0.0.1 and cannot see the hoster's firewall.
 XUI_LOGIN = typed("admin") + ["enter"] + typed("pw") + ["enter"]
-XUI_PLAN = ["down", "enter"] + XUI_LOGIN + ["enter", "enter"]  # S4 summary, S6 → S7
+XUI_PLAN = ["down", "enter"] + XUI_LOGIN + ["enter", "esc"]  # S4 summary, start → S7 (K32)
 XUI_PORT = ["home", "down"]  # the group «Новый порт SSH» of S7 (K23)
 
 

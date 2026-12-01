@@ -24,9 +24,11 @@ from kerberos.ui.terminal import ScriptExhausted
 
 QUIT = ["q", "enter"]
 ADMIN = ["enter", "enter"]  # «Мои ключи» and its list
-# A later run with everything remembered: S3, kz-1's port, the summary of S4, S6 → S7.
-AGAIN_TO_PLAN = ["enter", "esc", "enter", "enter"]
-TO_PLAN = login_keys() + ["enter"] + S4_KEYS + ADMIN + ["enter", "enter", "enter"]
+# A later run with everything remembered: S3, kz-1's port, the summary of S4; then the
+# start screen (K32), Esc to the detailed plan S7.
+AGAIN_TO_START = ["enter", "esc", "enter"]
+AGAIN_TO_PLAN = AGAIN_TO_START + ["esc"]
+TO_PLAN = login_keys() + ["enter"] + S4_KEYS + ADMIN + ["enter", "enter", "esc"]
 NL1 = "203.0.113.10"
 
 
@@ -306,28 +308,39 @@ def test_typing_another_domain_forgets_where_the_first_came_from():
 
 
 # -- the number of keys (§21 K25) -----------------------------------------------------------
-def reaches_the_plan(keys, state=None, nodes=None):
-    """True when exactly `keys` take «Исправление» to S7: one key less stops before it,
-    one key more would have left it."""
+def reaches(keys, title, state=None, nodes=None):
+    """True when exactly `keys` take «Исправление» to the screen titled so."""
     app, term = one_panel_app(keys, state=state, nodes=nodes)
     try:
         app.run("fix")
     except ScriptExhausted:
         pass
-    return term.frames[-1].splitlines()[0].startswith("/// kerberos  " + t("plan.title"))
+    return term.frames[-1].splitlines()[0].startswith("/// kerberos  " + title)
 
 
-def test_the_first_run_takes_11_keys_and_a_later_one_4():
+def reaches_the_plan(keys, state=None, nodes=None):
+    return reaches(keys, t("plan.title"), state, nodes)
+
+
+def test_the_first_run_takes_10_keys_to_start_and_one_more_to_fix():
     # Typed: the admin's login and password (K30), not counted. The keys: Tab to the
-    # password, Enter, then S3 to S7. One key more than a pasted token took (10 after
-    # K25), and no trip to the browser to make that token.
+    # password, Enter, then S3 to the start screen (K32: in place of S6), and one
+    # button there. Before K32 the same 11 keys reached the plan S7.
     login, password = typed("admin"), typed("admin-password")
-    first = ["tab", "enter", "enter"] + S4_KEYS + ADMIN + ["enter", "enter", "enter"]
-    assert len(first) == 11, "was 15 before K25 and 10 with a token from the browser (§21)"
+    first = ["tab", "enter", "enter"] + S4_KEYS + ADMIN + ["enter", "enter"]
+    assert len(first) == 10, "11 to S7 before K32, 15 before K25 (§21)"
     typing = login + first[:1] + password + first[1:]
-    assert reaches_the_plan(typing)
+    assert reaches(typing, t("start.title"))
+    assert reaches_the_plan(typing + ["esc"]), "Esc on the start screen opens S7"
+    applying, term = one_panel_app(typing + ["enter"])
+    try:
+        applying.run("fix")
+    except ScriptExhausted:
+        pass
+    assert any(f.splitlines()[0].startswith("/// kerberos  " + t("s8.title"))
+               for f in term.frames), "the 11th key applies"  # fmt: skip
     nodes = build_nodes()
-    app, _term = one_panel_app(typing + ["esc", "q", "enter"], nodes=nodes)
+    app, _term = one_panel_app(typing + ["esc", "esc", "q", "enter"], nodes=nodes)
     app.run("fix")
-    assert len(AGAIN_TO_PLAN) == 4, "was 9 before K25 (§21)"
-    assert reaches_the_plan(AGAIN_TO_PLAN, state=app.env.state, nodes=nodes)
+    assert len(AGAIN_TO_START) == 3, "4 to S7 before K32, 9 before K25 (§21)"
+    assert reaches(AGAIN_TO_START, t("start.title"), state=app.env.state, nodes=nodes)

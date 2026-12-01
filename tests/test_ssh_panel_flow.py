@@ -10,7 +10,7 @@ from kerberos.fixes.plan import build_plan
 from kerberos.flow import EXIT_OK
 
 TO_PLAN = login_keys() + ["enter"] + S4_KEYS + ["enter", "enter"]  # S3, S4, admin key
-TO_PLAN += ["enter", "enter", "enter"]  # S4 summary, whois, S6 → S7
+TO_PLAN += ["enter", "enter", "esc"]  # S4 summary, whois, start → S7 (K32)
 APPLY = ["enter", "enter", "enter"]  # S7 → consent → accept, S9
 ROLLBACK = ["enter", "enter", "enter", "x"]  # the run, all changes, consent; the saved token
 PANEL = "198.51.100.5"  # where the demo nodes see KERBEROS come from

@@ -14,7 +14,7 @@ from kerberos.fixes.profile import server_names
 from kerberos.flow import EXIT_OK, EXIT_PARTIAL, EXIT_ROLLBACK_FAILED
 
 TO_PLAN = login_keys() + ["enter"] + S4_KEYS + ["enter", "enter"]  # S3, S4, admin key
-TO_PLAN += ["enter", "enter", "enter"]  # S4 summary, whois, S6 → S7
+TO_PLAN += ["enter", "enter", "esc"]  # S4 summary, whois, start → S7 (K32)
 NL1_SELF_STEAL, NL2_SELF_STEAL = "nl-1", "nl-2"  # rows of the block «Свой домен» (K23)
 
 

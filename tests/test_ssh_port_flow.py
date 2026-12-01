@@ -13,7 +13,7 @@ from kerberos.fixes.plan import choose_port
 from kerberos.flow import EXIT_OK, EXIT_PARTIAL
 
 TO_PLAN = login_keys() + ["enter"] + S4_KEYS + ["enter", "enter"]  # S3, S4, admin key
-TO_PLAN += ["enter", "enter", "enter"]  # S4 summary, whois, S6 → S7
+TO_PLAN += ["enter", "enter", "esc"]  # S4 summary, whois, start → S7 (K32)
 
 
 def all_and_ports(*names):

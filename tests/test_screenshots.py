@@ -18,7 +18,7 @@ def load_tool():
 def test_screens_are_masked_demo_frames(tmp_path):
     assert load_tool().main(tmp_path) == 0
     names = sorted(p.name for p in tmp_path.glob("*.svg"))
-    assert names == ["s1.svg", "s6.svg", "s7.svg", "s8.svg", "s9.svg"]
+    assert names == ["s1.svg", "s6.svg", "s7.svg", "s8.svg", "s9.svg", "start.svg"]
     for path in tmp_path.glob("*.svg"):
         svg = path.read_text(encoding="utf-8")
         text = re.sub(r"&#160;|&#x00a0;", " ", svg)
@@ -30,7 +30,7 @@ def test_screens_are_masked_demo_frames(tmp_path):
 
 def test_readme_shows_the_screens_it_has():
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    shown = set(re.findall(r"docs/screens/(s\d\.svg)", readme))
+    shown = set(re.findall(r"docs/screens/([\w-]+\.svg)", readme))
     assert shown == {p.name for p in (ROOT / "docs" / "screens").glob("*.svg")}
 
 
