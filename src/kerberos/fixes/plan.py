@@ -193,7 +193,12 @@ def build_plan(
         while exposed and not info.get("envPort") and port in (None, *taken):
             port = choose_port(facts, rng)
         known = xui_domain(data)
-        hide.params = {"port": port, "domain": known, "knownDomain": known}
+        # Without a new port, a path to add or a domain the panel has nothing to move to:
+        # the row waits for «Свой домен» instead of offering an empty move (K31 lab).
+        hide.params = {"port": port, "domain": known, "knownDomain": known,
+                       "movesPath": not info.get("secretPath")}  # fmt: skip
+        if idle_panel(hide):
+            hide.blocked = "need_domain"
     links = items.get(("panel", "xui.links_domain"))
     if links is not None:
         steal = next((i for i in items.values() if i.fix_id == "self_steal"), None)
@@ -443,3 +448,13 @@ def follow_xui_domain(items: list[PlanItem]) -> None:
         hide.params["domain"] = steal.params.get("domain")
     else:
         hide.params["domain"] = hide.params.get("knownDomain")
+    if idle_panel(hide):
+        hide.blocked, hide.selected = "need_domain", False
+    elif hide.blocked == "need_domain":
+        hide.blocked, hide.selected = None, True
+
+
+def idle_panel(hide: PlanItem) -> bool:
+    """The panel row with nothing to do: no new port, its secret path in place, no domain."""
+    params = hide.params
+    return not (params.get("port") or params.get("movesPath", True) or params.get("domain"))

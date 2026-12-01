@@ -124,7 +124,7 @@ def ask_diff(app: App, diff: str) -> bool:
 
     show_pager(app, t("rb.diff.intro") + "\n\n" + app.mask(diff), t("rb.title"))
     body = Group(Notice("warning", t("rb.diff.question")),
-                 Text(f"{t('quit.yes')}    {t('quit.no')}", style="muted"))  # fmt: skip
+                 Text(f"{t('rb.diff.yes')}    {t('rb.diff.no')}", style="muted"))  # fmt: skip
     app.draw(t("rb.title"), body)
     return app.term.read_key() == "enter"
 
@@ -282,9 +282,17 @@ def roll_back(app: App, run: dict, changes: list, client=None) -> list:
     return failed
 
 
+def rollback_runs(store: RunStore) -> list[dict]:
+    """Runs with something to take back. A rollback run keeps copies of the changes it
+    took back: what did not go back is listed by the run that made it, never a second
+    time by the rollback (K33 lab)."""
+    return [r for r in store.runs() if r.get("mode") != "rollback"
+            and any(c["state"] in ROLLBACKABLE for c in r["changes"])]  # fmt: skip
+
+
 def rollback_flow(app: App, run_id: Optional[str] = None) -> int:
     store = RunStore(app.env.state, app.env.clock)
-    runs = [r for r in store.runs() if any(c["state"] in ROLLBACKABLE for c in r["changes"])]
+    runs = rollback_runs(store)
     if run_id is not None:
         runs = [r for r in runs if r["runId"] == run_id]
     if not runs:

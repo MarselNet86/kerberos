@@ -28,7 +28,7 @@ from kerberos.copy import t
 from kerberos.demo.nodes import base_facts
 from kerberos.demo.xui import XUI_DOMAIN, XUI_IP, reality_stream
 from kerberos.fixes import portal, xui_links
-from kerberos.fixes.plan import build_plan, follow_xui_domain
+from kerberos.fixes.plan import PlanItem, build_plan, follow_xui_domain
 from kerberos.flow import EXIT_OK, EXIT_PARTIAL
 from kerberos.panel.discover import XUI_DB
 from kerberos.panel.errors import PanelError
@@ -225,12 +225,34 @@ def test_links_without_a_domain_wait_for_one():
 
 
 def test_only_an_ip_moves_the_panel_to_the_domain_alone():
-    data = xui_data()
+    data = xui_data(panel_domain=None, dns={"vpn.example.com": [XUI_IP]})
+    stream = reality_stream()
+    stream["realitySettings"].update(target="127.0.0.1:8445", serverNames=["vpn.example.com"])
+    data = xui_data(dns={"vpn.example.com": [XUI_IP]},
+                    inbounds=[raw_inbound(1, 443, "vless", stream)])  # fmt: skip
     data.snapshot.panel_info.update(port=40123, secretPath=True)
     findings = [f for f in run_checks(data) if f["checkId"].startswith("xui.panel")]
     hide = next(i for i in build_plan(findings, data, None, {}, random.Random(1))
                 if i.fix_id == "xui.panel_hide")  # fmt: skip
-    assert hide.params["port"] is None and hide.selected
+    assert hide.params["port"] is None and hide.params["domain"] == "vpn.example.com"
+    assert hide.selected and hide.blocked is None
+
+
+def test_a_panel_with_nothing_to_move_waits_for_the_domain():
+    """K31 lab: port and path in place, no domain: no empty move on every run."""
+    data = xui_data()
+    data.snapshot.panel_info.update(port=40123, secretPath=True)
+    findings = [f for f in run_checks(data) if f["checkId"].startswith("xui.panel")]
+    items = build_plan(findings, data, None, {}, random.Random(1))
+    hide = next(i for i in items if i.fix_id == "xui.panel_hide")
+    assert hide.blocked == "need_domain" and not hide.selected
+    steal_item = PlanItem("self_steal", "node:local", "local",
+                          {"domain": "vpn.example.com", "dns": "ok"}, selected=True)  # fmt: skip
+    follow_xui_domain([*items, steal_item])
+    assert hide.blocked is None and hide.selected, "«Свой домен» gives it one"
+    steal_item.selected = False
+    follow_xui_domain([*items, steal_item])
+    assert hide.blocked == "need_domain" and not hide.selected
 
 
 def test_the_panel_follows_the_domain_typed_for_the_server():

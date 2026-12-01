@@ -197,3 +197,32 @@ def test_a_long_task_shows_it_runs_before_it_ends():
     boards = [flat(f) for f in titled(term, "s8.title")]
     running = t("time.running", time="")
     assert any(f"… 1. {t('task.domain')}" in b and running.strip() in b for b in boards)
+
+
+def test_a_server_without_its_domain_gets_one_step_for_it():
+    """K31 lab: the panel on its secret path and port waits for the domain; the end says
+    once how to give the server one."""
+    app, term = xui_fix(TO_START + GO + PANEL + OUT)
+    table = app.env.host.databases[XUI_DB]
+    table.update(webPort="40123", webBasePath="/s3cr3tpath/")
+    app.env.xui_transport.base, app.env.xui_transport.port = "/s3cr3tpath/", 40123
+    app.run("fix")
+    items = app.session.data["plan"]
+    hide = next(i for i in items if i.fix_id == "xui.panel_hide")
+    assert hide.blocked == "need_domain"
+    assert t("task.panel_login") not in flat(titled(term, "start.title")[-1])
+    end = flat(titled(term, "done.title")[-1])
+    assert end.count(f"A {t('todo.your_domain')} → {XUI_IP}") == 1
+
+
+def test_a_rollback_run_is_never_offered_for_rollback():
+    from kerberos.screens.rollback import rollback_runs
+
+    app, _term = xui_fix(TO_START + GO + PANEL + OUT)
+    app.run("fix")
+    store = RunStore(app.env.state, app.env.clock)
+    fixed = store.runs()[0]
+    record = store.new_run("rollback", fixed["panel"], fixed["nodes"])
+    record["changes"] = [dict(fixed["changes"][0], state="confirmed", error="rollback_failed")]
+    store.save(record)
+    assert [r["runId"] for r in rollback_runs(store)] == [fixed["runId"]]
