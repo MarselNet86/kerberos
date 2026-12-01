@@ -323,7 +323,9 @@ def test_xui_port_pinned_by_the_unit_moves_only_the_path():
 def test_kerberos_rollback_puts_the_xui_panel_back():
     app, _term = xui(["enter", "enter"])
     assert app.run("fix") == EXIT_OK
-    app.env.terminal.feed(*ROLLBACK, "x")
+    # K33: the run also changed the subscription settings: the rollback signs in to 3x-ui.
+    login = typed("admin") + ["enter"] + typed("pw") + ["enter"]
+    app.env.terminal.feed(*ROLLBACK, *login, "x")
     assert app.run("rollback") == EXIT_OK
     settings = app.env.host.databases[XUI_DB]
     assert (settings["webPort"], settings["webBasePath"]) == ("2053", "/")

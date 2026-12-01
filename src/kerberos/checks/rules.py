@@ -623,26 +623,47 @@ def xui_panel_2fa(data: CheckInput) -> list[Finding]:
                     {"twoFactor": bool(info.get("twoFactor"))})]  # fmt: skip
 
 
-@check("xui.sub_ru_direct", "routing", "medium", None, "manual", panels=("3x-ui",))
+@check("xui.sub_ru_direct", "routing", "medium", "xui.sub_routing", "fix", panels=("3x-ui",))
 def xui_sub_ru_direct(data: CheckInput) -> list[Finding]:
     """K29: the subscription of 3x-ui sends Russian sites through the server. From v3.0 the
     panel hands Happ a routing profile; before, only the JSON subscription takes rules.
-    A profile at a URL KERBEROS cannot read is the person's own business: no finding."""
+    A profile at a URL KERBEROS cannot read is the person's own business: no finding, and
+    one switched off is never replaced. K33: where KERBEROS may write the settings (v3.2+),
+    it turns the routing on itself; elsewhere the line to paste stays."""
     from kerberos.fixes import xui_routing
 
     routing = (data.snapshot.panel_info or {}).get("routing")
     if not routing:
         return []
+    fix_id = None
     if routing["happ"]:
-        profile = xui_routing.parse_routing(routing["rules"]) if routing["enabled"] else None
-        if profile == xui_routing.REMOTE:
+        profile = xui_routing.parse_routing(routing["rules"])
+        if profile == xui_routing.REMOTE and routing["enabled"]:
             return []
-        ok = isinstance(profile, dict) and xui_routing.profile_ru_direct(profile)
+        ok = routing["enabled"] and isinstance(profile, dict) and (
+            xui_routing.profile_ru_direct(profile))  # fmt: skip
         evidence = {} if ok else {"routing": xui_routing.routing_link()}
+        if routing.get("writable") and profile != xui_routing.REMOTE:
+            fix_id = "xui.sub_routing"
     else:
         ok = routing["json"] and xui_routing.json_rules_ru_direct(routing["jsonRules"])
         evidence = {"version": "2"}
-    return [finding("xui.sub_ru_direct", "panel", ok, evidence)]
+    return [finding("xui.sub_ru_direct", "panel", ok, evidence, fix_id=fix_id)]
+
+
+@check("xui.ping_type", "scanning", "medium", "xui.ping_type", "fix", panels=("3x-ui",))
+def xui_ping_type(data: CheckInput) -> list[Finding]:
+    """K33: Happ measures the delay with direct pings to the server's IP. 3x-ui sends it a
+    Ping-Type only with the Happ headers on (v3.8+: ApplyHappHeaders); the check is there
+    where the read of the settings has the key, and passes with any type the person chose,
+    as client.ping_type does."""
+    routing = (data.snapshot.panel_info or {}).get("routing") or {}
+    ping = routing.get("ping")
+    if ping is None:
+        return []
+    sent = ping["type"].strip() if ping["autoDetect"] else ""
+    return [finding("xui.ping_type", "panel", bool(sent), {"ping-type": sent or None},
+                    fix_id="xui.ping_type" if routing.get("writable") else None)]  # fmt: skip
 
 
 @check("panel_server.ssh", "scanning", "high", None, "manual", panels=REMNAWAVE)

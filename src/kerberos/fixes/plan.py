@@ -41,6 +41,9 @@ PANEL_ORDER = (
     "xhttp.padding",
     "xhttp.uplink_get",
     "xui.links_domain",
+    # K33: the subscription settings of 3x-ui, the routing before the ping type that needs it.
+    "xui.sub_routing",
+    "xui.ping_type",
     "panel.portal",
     "xui.panel_hide",
 )
@@ -75,6 +78,8 @@ IMPLEMENTED = {
     "panel.portal",
     "xui.panel_hide",
     "xui.links_domain",
+    "xui.sub_routing",
+    "xui.ping_type",
 }
 ACCESS_FIXES = {"ssh.key_only", "ssh.port", "hostkeys.regenerate", "ssh.panel_only"}
 RISK_RANK = {"high": 0, "medium": 1, "low": 2, "info": 3}
@@ -246,6 +251,9 @@ def build_plan(
             and (item.risk in ("high", "medium") or item.fix_id == "xui.panel_hide")
             and item.fix_id not in ("watch.install", *PERSON_MARKS, *NEEDS_INPUT)
         )
+    from kerberos.fixes import xui_subscription
+
+    xui_subscription.plan(items, data)  # K33: the person's own profile, the ping type
     node_index = {n.node.uuid: i for i, n in enumerate(data.nodes)}
     return sorted(items.values(), key=lambda i: order_key(i, node_index))
 

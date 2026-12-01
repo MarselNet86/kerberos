@@ -316,7 +316,9 @@ def test_a_failed_links_write_takes_the_whole_self_steal_back():
 
 def test_a_refused_settings_write_takes_the_panel_back():
     app, _term = xui_app(TO_PLAN + steal() + APPLY + ["enter"])
-    app.env.xui_transport.fail("POST", "panel/api/setting/update", 500)
+    # K33: the routing of the subscription writes the settings first (the ping type then
+    # waits for it and writes nothing), the panel's domain second.
+    app.env.xui_transport.fail("POST", "panel/api/setting/update", 500, times=2)
     assert app.run("fix") == EXIT_PARTIAL
     hide = next(c for c in last_run(app)["changes"] if c["fixId"] == "xui.panel_hide")
     assert hide["state"] == "rolled_back"

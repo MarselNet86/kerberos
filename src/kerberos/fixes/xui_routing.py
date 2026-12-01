@@ -6,9 +6,10 @@ From v3.0 3x-ui hands Happ a routing profile with every subscription: the settin
 itself or, from v3.10, a URL the panel fetches. Before v3.0 only the JSON subscription
 takes rules: `subJsonRules`, an array of Xray rules put before the panel's own.
 
-KERBEROS reads these settings and never writes them: the settings of 3x-ui are saved
-only all at once, with its secrets, and differ from version to version. The person pastes
-the profile KERBEROS gives into the panel.
+Where 3x-ui hides its secrets in the read of its settings (v3.2+), KERBEROS writes the
+profile itself (xui.sub_routing, K33: fixes/xui_subscription.py); on older panels the person
+pastes the line KERBEROS gives into the panel. The read of the API has every key of the
+release, defaults included, so it also tells which settings the panel has.
 """
 
 from __future__ import annotations
@@ -123,3 +124,27 @@ def routing_info(version: str, settings: dict) -> dict:
         "json": settings.get("subJsonEnable", "").lower() == "true",
         "jsonRules": settings.get("subJsonRules", ""),
     }
+
+
+def truthy(value: Any) -> bool:
+    """A setting as the table ("true") or the API (true) holds it."""
+    return str(value).strip().lower() == "true"
+
+
+def with_settings(routing: dict, view: Optional[dict]) -> dict:
+    """K33: the routing info with what the read of the API says; `view` None: the table's
+    values stay and nothing is written (`writable` false). `incy` and `ping` are there only
+    when the release has their keys (v3.5, v3.8)."""
+    result = dict(routing, writable=view is not None, incy=None, ping=None)
+    if view is None:
+        return result
+    if "subEnableRouting" in view:
+        result.update(happ=True, enabled=truthy(view["subEnableRouting"]),
+                      rules=str(view.get("subRoutingRules") or ""))  # fmt: skip
+    if "subIncyRoutingRules" in view:
+        result["incy"] = {"enabled": truthy(view.get("subIncyEnableRouting")),
+                          "rules": str(view.get("subIncyRoutingRules") or "")}  # fmt: skip
+    if "subHappPingType" in view:
+        result["ping"] = {"autoDetect": truthy(view.get("subHappAutoDetect")),
+                          "type": str(view.get("subHappPingType") or "")}  # fmt: skip
+    return result
