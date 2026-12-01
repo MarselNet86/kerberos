@@ -330,7 +330,16 @@ def todos(app: App, session: Session, run: dict, after: list) -> list[tuple[str,
         name = app.mask(app.session_name(item.node_uuid))
         domain = app.mask(item.params.get("domain") or t("todo.your_domain"))
         found.append((t("todo.domain", node=name), [f"A {domain} → {ip}", again]))
+    domain_asked = bool(found)
     for item in items:
+        if item.blocked == "need_domain":
+            # The panel and the links wait for the server's domain: one step says how.
+            if not domain_asked:
+                node = data.nodes[0] if data.nodes else None
+                ip = app.mask((node.ipv4 if node else "") or "")
+                found.append((t("todo.need_domain"), [f"A {t('todo.your_domain')} → {ip}", again]))
+                domain_asked = True
+            continue
         if item.blocked == "no_admin_key":
             node = data.node_data(item.node_uuid or "")
             ip = app.mask((node.ipv4 if node else "") or "")
