@@ -129,7 +129,8 @@ def test_3xui_check_says_what_it_installs_and_esc_goes_back():
     assert app.run("check") == EXIT_OK
     intro = first(term, t("access.intro.local"))
     assert intro is not None
-    assert t("panel.xui.ok", inbounds=2) in flat(term.frames[intro]), "the line of S2 (K25)"
+    # K34: the demo server has a third inbound, XHTTP.
+    assert t("panel.xui.ok", inbounds=3) in flat(term.frames[intro]), "the line of S2 (K25)"
     node = app.env.transport.nodes["127.0.0.1"]
     assert not any("command=" in k for k in node.authorized_keys)
     assert app.env.state.node("local") is None

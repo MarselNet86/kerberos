@@ -43,7 +43,8 @@ def test_the_start_screen_takes_the_place_of_s6_in_fix():
     assert t("start.block.do") in screen and t("start.button") in screen
     assert t("task.access") in screen and t("start.under_minute") in screen
     assert t("start.domain.none", node="panel") in screen
-    assert t("start.warnings", n=2) in screen, "the warnings are folded"
+    # K34: the padding of the demo's XHTTP inbound brings its own warning.
+    assert t("start.warnings", n=3) in screen, "the warnings are folded"
     assert t("fix.key_only.warning") not in screen
 
 

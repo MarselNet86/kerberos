@@ -2,8 +2,9 @@
 
 Only documentation addresses. The server runs Reality with a foreign SNI,
 lets SSH in by password, keeps MPTCP on and shows the 3x-ui panel to the
-world on its default port without a secret path or TLS: every 3x-ui check
-finds something, and «Исправление» has work to do.
+world on its default port without a secret path or TLS; its XHTTP inbound
+has neither a browser's fingerprint nor padding of its own (K34): every
+3x-ui check finds something, and «Исправление» has work to do.
 """
 
 from __future__ import annotations
@@ -62,10 +63,40 @@ def reality_stream() -> dict:
     }
 
 
+def xhttp_stream() -> dict:
+    """XHTTP over TLS as the form of 3x-ui saves it (K34): the padding range Xray takes
+    anyway, no obfuscation, and no fingerprint for the clients' links."""
+    return {
+        "network": "xhttp",
+        "security": "tls",
+        "tlsSettings": {
+            "serverName": "",
+            "alpn": ["h2", "http/1.1"],
+            "certificates": [
+                {"certificateFile": "/root/cert/fullchain.pem", "keyFile": "/root/cert/privkey.pem"}
+            ],  # fmt: skip
+            "settings": {"fingerprint": "", "echConfigList": ""},
+        },
+        "xhttpSettings": {
+            "path": "/xh",
+            "host": "",
+            "mode": "auto",
+            "xPaddingBytes": "100-1000",
+            "xPaddingObfsMode": False,
+            "xPaddingKey": "",
+            "xPaddingHeader": "",
+            "xPaddingPlacement": "",
+            "xPaddingMethod": "",
+        },
+    }
+
+
 def build_xui() -> FakeXui:
     panel = FakeXui(version=3, accept_any_login=True, release=(3, 11))
     clients = [{"id": f"00000000-0000-4000-8000-00000000000{i}", "email": f"demo-user-{i}",
                 "flow": "xtls-rprx-vision", "enable": True} for i in (1, 2, 3)]  # fmt: skip
+    xhttp_client = [{"id": "00000000-0000-4000-8000-000000000004", "email": "demo-user-4",
+                     "flow": "", "enable": True}]  # fmt: skip
     panel.inbounds = [
         raw_inbound(1, 443, "vless", reality_stream(), remark="Reality", clients=clients),
         raw_inbound(
@@ -76,6 +107,7 @@ def build_xui() -> FakeXui:
             remark="old test",
             enable=False,
         ),  # fmt: skip
+        raw_inbound(4, 2083, "vless", xhttp_stream(), remark="XHTTP", clients=xhttp_client),
     ]
     panel.online_emails = ["demo-user-1", "demo-user-2"]
     return panel
