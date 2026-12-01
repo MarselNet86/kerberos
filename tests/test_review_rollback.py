@@ -184,7 +184,8 @@ def test_xui_rollback_of_the_port_is_tried_from_outside(answer, code):
     app, term, change = xui_with_new_port()
     run_id = last_run(app)["runId"]
     new = change["details"]["newPort"]
-    # K33: the run also changed the subscription settings: the rollback signs in to 3x-ui.
+    # K33, K34: the run also changed the subscription settings and inbounds: the rollback
+    # signs in to 3x-ui.
     app.env.terminal.feed("enter", "enter", "enter", *XUI_LOGIN, answer, "x")
     assert app.run("rollback") == code
     assert seen(term, t("rb.outside", port=22, command=f"ssh -p 22 root@{XUI_IP}"))

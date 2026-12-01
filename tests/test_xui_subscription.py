@@ -240,7 +240,8 @@ def test_one_button_turns_the_routing_and_the_ping_type_on():
     after = {f["checkId"]: f for f in last_run(app)["findingsAfter"]}
     assert after["xui.sub_ru_direct"]["ok"] and after["xui.ping_type"]["ok"]
     end = flat(titled(term, "done.title")[-1])
-    assert f"✓ 4. {t('task.subscription')}" in end
+    # The tasks are numbered as the start screen shows them (K34 adds «Туннель за CDN»).
+    assert f"✓ 5. {t('task.subscription')}" in end
     assert t("todo.xui_routing")[:40] not in end
 
 

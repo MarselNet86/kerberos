@@ -15,6 +15,7 @@ from kerberos.checks import (
     finding,
     host_target,
     hysteria_inbounds,
+    inbound_configs,
     is_ip,
     node_target,
     reality_inbounds,
@@ -780,6 +781,58 @@ def host_fingerprint(data: CheckInput) -> list[Finding]:
             result.append(finding("host.fingerprint", host_target(host), bool(host.fingerprint),
                                   {"host": host.remark}))  # fmt: skip
     return result
+
+
+def xui_running(data: CheckInput) -> list[dict]:
+    """The running inbounds of a 3x-ui server, as the profile of its one node holds them."""
+    return [i for node in data.snapshot.nodes for i in inbound_configs(data.snapshot, node)]
+
+
+@check("xui.fingerprint", "dpi", "low", "xui.fingerprint", "fix", panels=("3x-ui",))
+def xui_fingerprint(data: CheckInput) -> list[Finding]:
+    """K34: links of 3x-ui inbounds with Reality or TLS and no browser's fingerprint (§7.6)."""
+    from kerberos.panel.xui_model import needs_fingerprint, shows_fingerprint
+
+    shown, missing = False, []
+    for inbound in xui_running(data):
+        args = (str(inbound.get("protocol") or ""), str(inbound.get("listen") or ""),
+                stream(inbound))  # fmt: skip
+        shown = shown or shows_fingerprint(*args)
+        if needs_fingerprint(*args):
+            missing.append(inbound.get("tag"))
+    if not shown:
+        return []
+    return [finding("xui.fingerprint", "panel", not missing,
+                    {"inbounds": missing} if missing else {})]  # fmt: skip
+
+
+@check("xui.padding", "dpi", "medium", "xui.padding", "fix", panels=("3x-ui",))
+def xui_padding(data: CheckInput) -> list[Finding]:
+    """K34: XHTTP inbounds of 3x-ui without padding of their own (§7.6). KERBEROS writes it
+    where the links carry it (v3.0+); padding set in part, or under `extra`, is manual."""
+    from kerberos.panel.xui_model import padding_in_links, padding_state
+
+    states = {}
+    for inbound in xui_running(data):
+        state = padding_state(stream(inbound))
+        if state:
+            states[inbound.get("tag")] = state
+    if not states:
+        return []
+    none = [tag for tag, state in states.items() if state == "none"]
+    manual = [tag for tag, state in states.items() if state == "manual"]
+    if not none and not manual:
+        return [finding("xui.padding", "panel", True)]
+    info = data.snapshot.panel_info or {}
+    if not padding_in_links(data.snapshot.version, info.get("csrf")):
+        return [finding("xui.padding", "panel", False, {"inbounds": none + manual,
+                                                        "version": "2"}, fix_id=None)]  # fmt: skip
+    if not none:
+        return [finding("xui.padding", "panel", False, {"inbounds": manual}, fix_id=None)]
+    evidence: dict = {"inbounds": none}
+    if manual:
+        evidence["manual"] = manual  # left to the person after the fix: the finding stays
+    return [finding("xui.padding", "panel", False, evidence)]
 
 
 @check("dpi.fragment", "dpi", "info", None, "explain")

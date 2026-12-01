@@ -272,7 +272,8 @@ class XuiClient:
     def snapshot(self, location: Any, address: str, name: str) -> Any:
         from kerberos.fixes.xui_routing import with_settings
 
-        info = dict(location.info)
+        # K34: a version `x-ui -v` did not tell is v3 when the session has a CSRF token.
+        info = {**(location.info or {}), "csrf": self.csrf is not None}
         if info.get("routing") is not None:
             # K33: what the API reads is current (the table at S2 may be stale after a fix)
             # and tells which settings this release has.

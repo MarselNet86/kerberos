@@ -87,7 +87,7 @@ def warning_of(item: PlanItem, kind: str = "remnawave") -> Optional[str]:
         return t("fix.xui_steal.warning") if kind == "3x-ui" else t("fix.self_steal.warning")
     if item.fix_id == "cdn.edge_only":
         return t("fix.edge_only.warning")
-    if item.fix_id == "xhttp.padding":
+    if item.fix_id in ("xhttp.padding", "xui.padding"):
         return t("fix.padding.warning")
     if item.fix_id == "panel.portal":
         return t("fix.portal.warning")
