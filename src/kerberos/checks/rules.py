@@ -602,14 +602,16 @@ def xui_ip_only(data: CheckInput) -> list[Finding]:
                     fix_id="xui.links_domain" if links.get("fixable") else None)]  # fmt: skip
 
 
-@check("xui.panel_tls", "scanning", "low", None, "manual", panels=("3x-ui",))
+@check("xui.panel_tls", "scanning", "low", "xui.panel_hide", "fix", panels=("3x-ui",))
 def xui_panel_tls(data: CheckInput) -> list[Finding]:
-    """The panel on all addresses without TLS: its login and password go in clear."""
+    """The panel on all addresses without TLS: its login and password go in clear. The move
+    to the server's domain brings the domain's certificate along (K31)."""
     info = data.snapshot.panel_info
     if not info:
         return []
     return [finding("xui.panel_tls", "panel", not (xui_public(info) and not info.get("tls")),
-                    {"tls": bool(info.get("tls"))})]  # fmt: skip
+                    {"tls": bool(info.get("tls"))},
+                    fix_id="xui.panel_hide" if info.get("db") else None)]  # fmt: skip
 
 
 @check("xui.panel_2fa", "scanning", "low", None, "manual", panels=("3x-ui",))

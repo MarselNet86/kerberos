@@ -623,6 +623,9 @@ TEXT: dict[str, str] = {
     "check.xui.panel_tls.title": "Панель 3x-ui открыта без TLS",
     "check.xui.panel_tls.threat": "Логин и пароль к панели идут по сети открытым текстом",
     "check.xui.panel_tls.how": (
+        "KERBEROS переводит панель на домен сервера с сертификатом этого домена"
+    ),
+    "check.xui.panel_tls.manual": (
         "в настройках 3x-ui укажите сертификат на домен (меню x-ui: SSL Certificate Management)"
     ),
     "check.xui.panel_2fa.title": "Вход в панель 3x-ui без второго фактора",
@@ -1192,6 +1195,7 @@ TEXT: dict[str, str] = {
     "check.cdn.origin_direct.short": "туннель виден напрямую по IP",
     "check.panel.public.short": "панель без барьера",
     "check.xui.panel_exposed.short": "панель 3x-ui открыта всем",
+    "check.xui.panel_tls.short": "панель 3x-ui без TLS",
     "check.client.ping_type.short": "пинг напрямую до IP",
     "check.xhttp.padding.short": "нет паддинга XHTTP",
     "check.xhttp.uplink_get.short": "POST через CDN",
