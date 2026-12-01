@@ -25,6 +25,7 @@ PANEL_ITEMS = {
     "reserve",
     "xhttp.padding",
     "xhttp.uplink_get",
+    "xui.links_domain",
 }
 PING_TYPE = "proxy-head"
 
@@ -146,6 +147,7 @@ class PanelFixes:
             "reserve": self.reserve,
             "xhttp.padding": self.padding,
             "xhttp.uplink_get": self.uplink,
+            "xui.links_domain": self.links_domain,
         }[item.fix_id]
         self.engine.event("backup", item, "running")
         self.current = None
@@ -241,6 +243,19 @@ class PanelFixes:
         wanted = {"fingerprint": fingerprint_of(host_uuid)}
         change["details"]["written"] = wanted["fingerprint"]
         self.guarded(change, lambda: self.client.patch_host(host_uuid, wanted))
+        return change
+
+    def links_domain(self, item: Any) -> Change:
+        """K31: links of a 3x-ui server whose Reality is on its domain already (§7.6)."""
+        from kerberos.fixes import xui_links
+
+        domain = item.params.get("domain")
+        if not domain:
+            raise Refused("need_domain")
+        change = self.change("xui.links_domain", item.target, {"domain": domain})
+        targets = self.guarded(change, lambda: xui_links.on_ip(self.client,
+                                                               self.session.snapshot))  # fmt: skip
+        xui_links.write(self.client, change, targets, domain, self.engine.save)
         return change
 
     def reserve(self, item: Any) -> Change:
@@ -395,6 +410,10 @@ class PanelFixes:
     # -- checking again --------------------------------------------------------
     def recheck(self, item: Any, change: Change) -> bool:
         try:
+            if item.fix_id == "xui.links_domain":
+                from kerberos.fixes import xui_links
+
+                return xui_links.matches(self.client, change)
             if item.fix_id == "sub.ping_type":
                 headers = self.client.sub_settings().headers
                 return any(k.lower() == "ping-type" for k in headers)

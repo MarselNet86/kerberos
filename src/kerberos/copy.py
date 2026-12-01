@@ -573,9 +573,59 @@ TEXT: dict[str, str] = {
         "поставьте панели случайный порт и секретный путь в её настройках; надёжнее слушать "
         "только 127.0.0.1 и входить через SSH-туннель"
     ),
+    # K31: the server of 3x-ui on its own domain
+    "check.xui.panel_ip.title": "Панель 3x-ui открывается по IP",
+    "check.xui.panel_ip.threat": (
+        "Сертификат на IP от установщика живёт 6 дней, а панель на голом IP проще найти сканером"
+    ),
+    "check.xui.panel_ip.how": "KERBEROS переводит панель на домен сервера с его сертификатом",
+    "check.xui.panel_ip.manual": (
+        "укажите домен панели и сертификат этого домена в настройках 3x-ui (меню x-ui: "
+        "SSL Certificate Management); KERBEROS делает это сам с 3x-ui v3.2"
+    ),
+    "check.xui.panel_ip.short": "панель 3x-ui по IP",
+    "check.xui.ip_only.title": "Ссылки клиентов ведут на IP сервера",
+    "check.xui.ip_only.threat": (
+        "Заблокируют IP — каждому клиенту нужна новая подписка; с доменом достаточно "
+        "сменить A-запись"
+    ),
+    "check.xui.ip_only.how": (
+        "KERBEROS переводит ссылки клиентов на домен сервера; адрес подписки не меняется"
+    ),
+    "check.xui.ip_only.manual": (
+        "в настройках инбаундов укажите адрес для ссылок: свой домен вместо IP (3x-ui v3.4 и "
+        "новее; на старой версии — обновите панель)"
+    ),
+    "check.xui.ip_only.short": "ссылки клиентов на IP",
+    "fix.xui.links_domain.label": "Ссылки клиентов на домен {domain}",
+    "fix.xui.links_domain.short": "ссылки клиентов на домене",
+    "fix.xui.panel_hide.label.domain": (
+        "Панель 3x-ui на домен {domain}: новый порт и секретный путь"
+    ),
+    "fix.xui.panel_hide.label.domain_only": "Панель 3x-ui на домен {domain}",
+    "fix.xui.panel_hide.short.domain": "панель на своём домене, новый порт и секретный путь",
+    "fix.xui.panel_hide.short.domain_only": "панель на своём домене",
+    "fix.xui_domain.warning": (
+        "Панель 3x-ui откроется по адресу https://{domain} с сертификатом этого домена, по IP "
+        "она больше не откроется. После переключения KERBEROS попросит войти по новой ссылке; "
+        "не выйдет — всё вернётся."
+    ),
+    "fix.xui_links.warning": (
+        "Ссылки клиентов перейдут на домен {domain}: клиенты получат их при следующем "
+        "обновлении подписки. Адрес самой подписки не меняется."
+    ),
+    "consent.domain.xui.links": (
+        "{domains}: свой сайт и сертификат, Reality-инбаунды и ссылки клиентов на своём домене"
+    ),
+    "plan.blocked.need_domain": "нужен свой домен сервера: сначала «Свой домен»",
+    "error.need_domain": "у сервера нет своего домена",
+    "error.xui_settings_old": "3x-ui до v3.2 отдаёт свои секреты вместе с настройками",
     "check.xui.panel_tls.title": "Панель 3x-ui открыта без TLS",
     "check.xui.panel_tls.threat": "Логин и пароль к панели идут по сети открытым текстом",
     "check.xui.panel_tls.how": (
+        "KERBEROS переводит панель на домен сервера с сертификатом этого домена"
+    ),
+    "check.xui.panel_tls.manual": (
         "в настройках 3x-ui укажите сертификат на домен (меню x-ui: SSL Certificate Management)"
     ),
     "check.xui.panel_2fa.title": "Вход в панель 3x-ui без второго фактора",
@@ -1145,6 +1195,7 @@ TEXT: dict[str, str] = {
     "check.cdn.origin_direct.short": "туннель виден напрямую по IP",
     "check.panel.public.short": "панель без барьера",
     "check.xui.panel_exposed.short": "панель 3x-ui открыта всем",
+    "check.xui.panel_tls.short": "панель 3x-ui без TLS",
     "check.client.ping_type.short": "пинг напрямую до IP",
     "check.xhttp.padding.short": "нет паддинга XHTTP",
     "check.xhttp.uplink_get.short": "POST через CDN",
@@ -1176,6 +1227,7 @@ TEXT: dict[str, str] = {
     "plan.domain.enter": "d: ввести домен",
     "plan.domain.from.last": "домен из прошлого запуска",
     "plan.domain.from.node": "из адреса ноды в панели",
+    "plan.domain.from.panel": "из домена панели 3x-ui",
     "plan.domain.from.host": "из адреса хоста «{host}» в панели",
     "plan.domain.found": "Домен {domain} подставлен сам: {where}. d — другой домен",
     "plan.domain.record": "A-запись: {record}",

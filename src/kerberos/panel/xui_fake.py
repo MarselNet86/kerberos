@@ -11,7 +11,7 @@ from __future__ import annotations
 import copy
 import json
 import secrets
-from typing import Any, Optional, Union
+from typing import Any, Callable, Optional, Union
 from urllib.parse import urlsplit
 
 from kerberos.panel.client import NoResponse, Unreachable
@@ -23,13 +23,23 @@ UPDATE_FIELDS = {
     "excludeFromSub", "trafficReset", "trafficResetDay", "nodeId", "shareAddrStrategy",
     "shareAddr", "disableFlow", "userId", "lastTrafficResetTime",
 }  # fmt: skip
+# Secrets of the settings: hidden in the read from v3.2, a blank one is kept on write.
+SECRETS = {"tgBotToken": "hasTgBotToken", "twoFactorToken": "hasTwoFactorToken",
+           "ldapPassword": "hasLdapPassword", "smtpPassword": "hasSmtpPassword"}  # fmt: skip
+NOT_IN_ALL = {"xrayTemplateConfig"}  # keys the settings read leaves out
 
 
 class FakeXui:
     def __init__(self, *, base: str = "/", version: int = 3, domain: Optional[str] = None,
                  credentials: tuple = ("admin", "admin-password"), two_factor: str = "",
-                 accept_any_login: bool = False) -> None:  # fmt: skip
+                 accept_any_login: bool = False, release: tuple = (3, 12),
+                 settings: Optional[dict] = None) -> None:  # fmt: skip
         self.base = base
+        self.release = release  # (major, minor): where the settings live, whether hidden
+        # The settings table: the demo shares it with the SQLite KERBEROS reads (§7.6).
+        self.settings: dict = settings if settings is not None else {}
+        # Does a certificate file exist on this server? None: any non-empty path does.
+        self.exists: Optional[Callable[[str], bool]] = None
         self.port: Optional[int] = None  # once set, only this port answers (a moved panel)
         self.version = version  # 2: no CSRF, JSON strings; 3: CSRF, objects in answers
         self.domain = domain
@@ -49,7 +59,9 @@ class FakeXui:
 
     @property
     def mutations(self) -> list[tuple[str, str, Any]]:
-        reads = ("login", "panel/api/inbounds/onlines")  # POSTs that change nothing
+        # POSTs that change nothing
+        reads = ("login", "panel/api/inbounds/onlines", "panel/api/setting/all",
+                 "panel/setting/all")  # fmt: skip
         return [entry for entry in self.log if entry[0] == "POST" and entry[1] not in reads]
 
     def inbound(self, ident: int) -> dict:
@@ -105,7 +117,53 @@ class FakeXui:
             return self._update(int(path.rsplit("/", 1)[1]), data)
         if method == "POST" and path == "panel/api/inbounds/onlines":
             return self._ok(list(self.online_emails))
+        if method == "POST" and path == self.setting_prefix + "all":
+            return self._ok(self._settings_view())
+        if method == "POST" and path == self.setting_prefix + "update":
+            return self._update_settings(data)
         return 404, b"404 page not found"
+
+    # -- settings (§7.6 «Настройки», K31) --------------------------------------
+    @property
+    def setting_prefix(self) -> str:
+        return "panel/api/setting/" if self.release >= (3, 4) else "panel/setting/"
+
+    @property
+    def hides_secrets(self) -> bool:
+        return self.release >= (3, 2)
+
+    def _settings_view(self) -> dict:
+        view = {k: v for k, v in self.settings.items() if k not in NOT_IN_ALL}
+        if self.hides_secrets:
+            for key, flag in SECRETS.items():
+                view[flag] = bool(str(view.get(key) or "").strip())
+                if key in view:
+                    view[key] = ""
+            view["hasApiToken"] = False
+        return view
+
+    def _update_settings(self, data: Any) -> tuple[int, bytes]:
+        if not isinstance(data, dict):
+            raise ContractError("settings update body must be an object")
+        known = {k for k in self.settings if k not in NOT_IN_ALL}
+        missing = known - set(data)
+        if missing:
+            # The panel saves every field: what is not sent would be zeroed.
+            raise ContractError(f"settings update without {sorted(missing)}")
+        flags = {k for k in data if k.startswith("has") and isinstance(data[k], bool)}
+        if flags:
+            raise ContractError(f"settings update with read-only flags {sorted(flags)}")
+        cert, key = str(data.get("webCertFile") or ""), str(data.get("webKeyFile") or "")
+        if bool(cert) != bool(key):
+            return self._fail("both the certificate and its key are needed")
+        if cert and self.exists is not None and not (self.exists(cert) and self.exists(key)):
+            return self._fail("open certificate: no such file or directory")
+        for name, value in data.items():
+            if name in SECRETS and self.hides_secrets and not str(value or "").strip():
+                continue  # blank means unchanged
+            self.settings[name] = value if isinstance(value, str) else (
+                json.dumps(value) if isinstance(value, bool) else str(value))  # fmt: skip
+        return self._ok(None)
 
     def _login(self, data: Any) -> tuple[int, bytes]:
         if not isinstance(data, dict) or set(data) - {"username", "password", "twoFactorCode"}:
@@ -189,4 +247,7 @@ def raw_inbound(ident: int, port: int, protocol: str, stream: dict, *, remark: s
         "tag": f"inbound-{port}",
         "sniffing": {"enabled": True, "destOverride": ["http", "tls", "quic"]},
         "nodeId": None,
+        # v3.4+: where the clients' links point (K31)
+        "shareAddrStrategy": "node",
+        "shareAddr": "",
     }

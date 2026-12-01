@@ -9,6 +9,7 @@ squads and reserves are Remnawave-only.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 from typing import Any, Optional
 
@@ -18,6 +19,9 @@ from kerberos.panel.model import Host, Inbound, Node, PanelSnapshot, Profile
 LOCAL = "local"  # the uuid of the one node: this server
 PROFILE = "3x-ui"
 UDP = {"hysteria", "hysteria2", "wireguard"}
+# Inbounds clients get a link to (K31); dokodemo-door, socks, http and the like have none.
+LINKED = {"vless", "vmess", "trojan", "shadowsocks", "hysteria", "hysteria2", "tuic"}
+WILDCARD = ("", "0.0.0.0", "::", "[::]")
 
 
 def _bad(what: str) -> PanelError:
@@ -64,7 +68,64 @@ def inbound(raw: Any) -> dict:
         "settings": _json(raw.get("settings"), "settings"),
         "streamSettings": _json(raw.get("streamSettings"), "streamSettings"),
         "sniffing": _json(raw.get("sniffing"), "sniffing"),
+        # v3.4+: where client links point (§7.6 «Ссылки на домене»); None: an older panel.
+        "shareAddrStrategy": (
+            str(raw["shareAddrStrategy"] or "node") if "shareAddrStrategy" in raw else None
+        ),  # fmt: skip
+        "shareAddr": str(raw.get("shareAddr") or "").strip(),
         "raw": raw,
+    }
+
+
+def is_ip(value: str) -> bool:
+    try:
+        ipaddress.ip_address(value.strip("[]"))
+    except ValueError:
+        return False
+    return True
+
+
+def advertised(item: dict) -> bool:
+    """A running inbound of this server whose own address clients get in their links:
+    not behind a CDN (externalProxy wins over everything) and not on a local socket."""
+    if not item["enable"] or item["protocol"] not in LINKED:
+        return False
+    if item["streamSettings"].get("externalProxy"):
+        return False
+    listen = item["listen"]
+    if listen[:1] in ("@", "/"):
+        return False
+    if listen in WILDCARD or not is_ip(listen):
+        return True
+    return not ipaddress.ip_address(listen.strip("[]")).is_loopback
+
+
+def link_address(item: dict, sub_domain: str, web_domain: str) -> str:
+    """The host 3x-ui puts into the links of this inbound, as its share-link builder does
+    (v3.4+): the inbound's own address, a routable listen, the domain of the subscription
+    or the panel. "": the host the client fetched the subscription from (an IP, as a rule)."""
+    if item["shareAddrStrategy"] == "custom" and item["shareAddr"]:
+        return item["shareAddr"]
+    if item["listen"] not in WILDCARD:
+        return item["listen"]
+    if item["shareAddrStrategy"] is None:
+        return sub_domain  # before v3.4 a link carries the host of the subscription request
+    return sub_domain or web_domain
+
+
+def links_on_ip(inbounds: list[dict], sub_domain: str, web_domain: str) -> dict:
+    """K31, xui.ip_only: the advertised inbounds whose links carry an IP; `fixable` when
+    each of them has the shareAddr fields KERBEROS writes."""
+    on_ip = []
+    for item in inbounds:
+        if advertised(item):
+            address = link_address(item, sub_domain, web_domain)
+            if not address or is_ip(address):
+                on_ip.append(item)
+    return {
+        "ip": [i["id"] for i in on_ip],
+        "tags": [i["tag"] for i in on_ip],
+        "fixable": bool(on_ip) and all(i["shareAddrStrategy"] is not None for i in on_ip),
     }
 
 
@@ -144,6 +205,9 @@ def snapshot(
     node = Node(uuid=LOCAL, name=name, address=address, port=0, is_connected=True,
                 is_disabled=False, country="", users_online=online,
                 profile_uuid=PROFILE)  # fmt: skip
+    panel_info = dict(info)
+    panel_info["links"] = links_on_ip(inbounds, str(info.get("subDomain") or ""),
+                                      (panel_domain or "").lower())  # fmt: skip
     return PanelSnapshot(
         version=version,
         nodes=[node],
@@ -153,5 +217,5 @@ def snapshot(
         panel_domain=panel_domain,
         kind="3x-ui",
         open_ports={LOCAL: sorted(set(ports))},
-        panel_info=dict(info),
+        panel_info=panel_info,
     )

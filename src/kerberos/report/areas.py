@@ -45,6 +45,7 @@ FIX_AREA = {
     "sub.templates": "subscription",
     "sub.ping_type": "subscription",
     "host.fingerprint": "subscription",
+    "xui.links_domain": "subscription",
     "watch.install": "watch",
 }
 
@@ -72,9 +73,21 @@ def area_title(area: str) -> str:
     return t(f"area.{area}") if f"area.{area}" in TEXT else t("area.other")
 
 
-def fix_short(fix_id: str) -> str:
+def variant(fix_id: str, params: Optional[dict]) -> str:
+    """K31: the 3x-ui panel says when it moves to the server's domain too."""
+    params = params or {}
+    if fix_id == "xui.panel_hide" and params.get("domain"):
+        return ".domain" if params.get("port") else ".domain_only"
+    return ""
+
+
+def label_key(fix_id: str, params: Optional[dict] = None) -> str:
+    return f"fix.{fix_id}.label{variant(fix_id, params)}"
+
+
+def fix_short(fix_id: str, params: Optional[dict] = None) -> str:
     """A measure in a few words, for a line that lists several (fix.<id>.short)."""
-    key = f"fix.{fix_id}.short"
+    key = f"fix.{fix_id}.short{variant(fix_id, params)}"
     return TEXT[key] if key in TEXT else fix_id
 
 

@@ -7,6 +7,7 @@ Reality inbounds of this server: the destination becomes the local stub
 site and the own domain goes first in serverNames; the old names stay for a
 day, until `kerberos finalize`. 3x-ui puts a random name of serverNames into
 a fresh link, so for that day part of the clients may still get an old one.
+Then the clients' links of this server go to the domain too (K31, §7.6).
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from __future__ import annotations
 import copy
 from typing import Any
 
+from kerberos.fixes import xui_links
 from kerberos.fixes.panel_changes import digest, save_snapshot
 from kerberos.fixes.self_steal import FINALIZE_AFTER, SelfSteal, StepFailed
 
@@ -89,9 +91,24 @@ class SelfStealXui(SelfSteal):
             pass
         self.judge(data)
 
+    def links(self) -> None:
+        """K31: links that carry an IP point at the domain; the subscription stays where
+        it is. A panel before v3.4 has no such fields: the finding stays the person's."""
+        targets = self.panel_call(lambda: xui_links.on_ip(self.client, self.session.snapshot))
+        if not targets or any(i["shareAddrStrategy"] is None for i in targets):
+            return
+        change = self.change("xui.links_domain", "panel", {"domain": self.domain})
+        self.panel_call(lambda: xui_links.write(self.client, change, targets, self.domain,
+                                                self.engine.save))  # fmt: skip
+        if not self.panel_call(lambda: xui_links.matches(self.client, change)):
+            raise StepFailed("recheck_failed")
+        self.applied(change)
+
     def steps(self) -> Any:
         self.site()
-        return self.reality()
+        change = self.reality()
+        self.links()
+        return change
 
     def pending(self, change: Any) -> dict:
         due = self.env.clock.now() + FINALIZE_AFTER

@@ -7,6 +7,7 @@ from typing import Callable, Optional
 
 from kerberos.copy import TEXT, t
 from kerberos.fixes.model import TOPICS, Run
+from kerberos.report.areas import label_key
 from kerberos.report.view import action, change_target, details, fill, problems, target_label
 
 
@@ -67,7 +68,7 @@ def render(run: Run, mask: Optional[Callable[[str], str]] = None) -> str:
                     state=t("report.rollback_failed") if stuck else t(f"state.{change['state']}"),
                     node=change_target(change["target"], change["params"], names),
                     fix=t(
-                        f"fix.{change['fixId']}.label",
+                        label_key(change["fixId"], change["params"]),
                         ports=ports,
                         port=change["params"].get("port", ""),
                         domain=change["params"].get("domain", ""),

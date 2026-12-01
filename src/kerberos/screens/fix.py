@@ -26,6 +26,7 @@ from kerberos.fixes.plan import (
     PlanItem,
     build_plan,
     follow_admin_key,
+    follow_xui_domain,
 )
 from kerberos.flow import BACK, EXIT_OK, NEXT
 from kerberos.report.areas import (
@@ -35,6 +36,7 @@ from kerberos.report.areas import (
     area_title,
     fix_short,
     joined,
+    label_key,
     plan_group,
     where,
 )
@@ -90,7 +92,13 @@ def warning_of(item: PlanItem, kind: str = "remnawave") -> Optional[str]:
         return t("fix.portal.warning")
     if item.fix_id == "xui.panel_hide":
         port = item.params.get("port")
-        return t("fix.xui_hide.warning", port=port) if port else t("fix.xui_hide.warning.path")
+        if port:
+            return t("fix.xui_hide.warning", port=port)
+        if "xui.panel_exposed" in item.checks:
+            return t("fix.xui_hide.warning.path")
+        return None  # only the domain moves: its own warning (extra_warnings)
+    if item.fix_id == "xui.links_domain":
+        return t("fix.xui_links.warning", domain=item.params.get("domain") or "…")
     return None
 
 
@@ -99,7 +107,15 @@ def extra_warnings(app: App, session: Session, item: PlanItem) -> list[str]:
 
     On 3x-ui there is neither: the inbounds keep their config, the server its Xray.
     """
-    if item.fix_id != "self_steal" or session.snapshot.kind == "3x-ui":
+    if session.snapshot.kind == "3x-ui":
+        # K31: the panel and the links follow the server's domain.
+        domain = item.params.get("domain")
+        if item.fix_id == "xui.panel_hide" and domain:
+            return [t("fix.xui_domain.warning", domain=app.mask(domain))]
+        if item.fix_id == "self_steal" and "xui.ip_only" in item.checks:
+            return [t("fix.xui_links.warning", domain=app.mask(domain or "…"))]
+        return []
+    if item.fix_id != "self_steal":
         return []
     texts = [t("fix.profile.warning")]
     node = session.data["input"].node_data(item.node_uuid or "")
@@ -187,6 +203,9 @@ def domain_candidates(session: Session, item: PlanItem, last: dict) -> list[tupl
     found = []
     if last.get(node.uuid):
         found.append((last[node.uuid], t("plan.domain.from.last")))
+    if session.snapshot.kind == "3x-ui" and session.snapshot.panel_domain:
+        # K31: the panel runs on this very server, its domain is the server's.
+        found.append((session.snapshot.panel_domain, t("plan.domain.from.panel")))
     found.append((node.address, t("plan.domain.from.node")))
     for host in session.snapshot.node_hosts(node):
         if not host.is_disabled and not host.is_hidden:
@@ -200,6 +219,8 @@ def prefill_domains(app: App, session: Session, items: list[PlanItem]) -> None:
     resolves to the node (§6 S7). The panel's own domain never is one."""
     location = session.location
     panel_domain = ((location.panel_domain if location else "") or "").lower()
+    if session.snapshot.kind == "3x-ui":
+        panel_domain = ""  # K31: on 3x-ui the panel's domain is this server's own
     taken = {i.params.get("domain") for i in items if i.fix_id == "self_steal"}
     sources: dict = session.data.setdefault("domain_from", {})
     last = last_domains(app)
@@ -388,7 +409,7 @@ def fix_label(app: App, item: Any) -> str:
     params = item.params if isinstance(item, PlanItem) else item["params"]
     ports = ", ".join(params.get("ports", []))
     spare = params.get("reserve")
-    label = t(f"fix.{fix_id}.label", ports=ports, port=params.get("port", ""),
+    label = t(label_key(fix_id, params), ports=ports, port=params.get("port", ""),
               domain=params.get("domain") or "…", nets=len(params.get("nets") or []),
               reserve=app.session_name(spare) if spare else "",
               profile=params.get("profile", ""))  # fmt: skip
@@ -703,7 +724,8 @@ def group_row(app: App, session: Session, items: list[PlanItem], row: PlanRow) -
     else:
         right = Text(targets_where(app, session, chosen), style="muted")
     key = f"plan.group.{row.group}.desc"  # a group of one measure says what it does
-    measures = t(key) if key in TEXT else joined(fix_short(item.fix_id) for item in chosen)
+    measures = t(key) if key in TEXT else joined(fix_short(item.fix_id, item.params)
+                                                 for item in chosen)  # fmt: skip
     return BlockRow([Text(mark_of(items, row)), Text(area_title(row.group), style="bold"),
                      Text(measures), right], muted=not free)  # fmt: skip
 
@@ -822,6 +844,7 @@ def step_plan(app: App, session: Session) -> Any:
 
     def body(_w: int, _height: int) -> RenderableType:
         follow_admin_key(items)
+        follow_xui_domain(items)
         layout()
         tail: list[RenderableType] = []
         row = current()
@@ -1016,7 +1039,10 @@ def area_changes(app: App, session: Session, chosen: list[PlanItem]) -> list[tup
                 domains = ", ".join(f"{app.mask(i.params.get('domain') or '…')} "
                                     f"({app.mask(app.session_name(i.node_uuid))})"
                                     for i in steals)  # fmt: skip
-                parts.append(t("consent.domain.xui" if xui else "consent.domain", domains=domains))
+                links = any("xui.ip_only" in i.checks for i in steals)
+                key = ("consent.domain.xui.links" if links else "consent.domain.xui") if xui else (
+                    "consent.domain")  # fmt: skip
+                parts.append(t(key, domains=domains))
             owns = [f"{app.mask(app.session_name(i.node_uuid))} → {i.params['ownProfile']}"
                     for i in steals if i.params.get("ownProfile")]  # fmt: skip
             if owns:
@@ -1044,7 +1070,8 @@ def area_changes(app: App, session: Session, chosen: list[PlanItem]) -> list[tup
                                       for i in same)  # fmt: skip
                     parts.append(f"{fix_short(fix_id)}: {ports}")
                 else:
-                    parts.append(f"{fix_short(fix_id)} ({targets_where(app, session, same)})")
+                    short = fix_short(fix_id, same[0].params)
+                    parts.append(f"{short} ({targets_where(app, session, same)})")
         result.append((area_title(area), "; ".join(parts)))
     for item in chosen:
         renewals = node_renewals(session, item.target) if item.fix_id == "self_steal" else []
@@ -1424,7 +1451,7 @@ def done_blocks(app: App, session: Session, run: dict, findings: list) -> list[B
         if area == "domain" and domains:
             measures = joined(domains, 3)  # which names the nodes answer to now
         else:
-            measures = joined([fix_short(c["fixId"]) for c in changes], 4)
+            measures = joined([fix_short(c["fixId"], c["params"]) for c in changes], 4)
         rows.append(BlockRow([Text(SYMBOL_OK, style="ok"), Text(area_title(area), style="bold"),
                               Text(measures), Text(where(nodes, others), style="muted")],
                              change_texts(app, session, changes), key=("done", area)))  # fmt: skip

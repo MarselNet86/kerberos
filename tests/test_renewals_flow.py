@@ -10,6 +10,7 @@ import pytest
 from helpers import seen
 from test_xui_flow import (
     APPLY,
+    PANEL,
     ROLLBACK,
     TO_PLAN,
     TO_STEAL,
@@ -42,7 +43,7 @@ def test_plan_and_consent_say_which_renewals_move():
 
 def test_s9_report_and_run_name_the_moved_renewals():
     # S9 (K23): Space opens «Свой домен», the first area KERBEROS changed.
-    app, term = xui_app(TO_PLAN + steal() + APPLY + ["space", "enter"])
+    app, term = xui_app(TO_PLAN + steal() + APPLY + PANEL + ["space", "enter"])
     assert app.run("fix") == EXIT_OK
     run = last_run(app)
     site = next(c for c in run["changes"] if c["fixId"] == "self_steal.site")
@@ -54,7 +55,7 @@ def test_s9_report_and_run_name_the_moved_renewals():
 
 
 def test_rollback_brings_the_renewal_back():
-    app, _term = xui_app(TO_PLAN + steal() + APPLY + ["enter"])
+    app, _term = xui_app(TO_PLAN + steal() + APPLY + PANEL + ["enter"])
     app.run("fix")
     app.env.terminal.feed(*ROLLBACK)
     assert app.run("rollback") == EXIT_OK
@@ -62,7 +63,7 @@ def test_rollback_brings_the_renewal_back():
 
 
 def test_nginx_without_the_probe_rolls_self_steal_back():
-    app, term = xui_app(TO_PLAN + steal() + APPLY + ["enter"])
+    app, term = xui_app(TO_PLAN + steal() + APPLY + PANEL + ["enter"])
     local_node(app).state["acme_fails"] = True
     app.run("fix")
     site = next(c for c in last_run(app)["changes"] if c["fixId"] == "self_steal.site")

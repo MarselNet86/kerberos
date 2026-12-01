@@ -25,6 +25,8 @@ CHECK_REPORT = CHOOSE + LOGIN + ["enter", "enter"]
 # port, the holes for scanners, the panel, watch; then its own domain, the last row.
 TO_PORT, TO_STEAL = ["home", "down"], ["end"]
 APPLY = ["enter", "enter"]
+# K31: the panel moves by default, and S8 waits for the browser login at the new link.
+PANEL = ["enter"]
 ROLLBACK = ["enter", "enter", "enter"] + LOGIN + ["x"]
 
 
@@ -79,7 +81,7 @@ def test_local_access_needs_no_password_and_is_restricted():
 
 
 def test_fix_moves_reality_to_the_own_domain():
-    app, term = xui_app(TO_PLAN + steal() + APPLY + ["enter"])
+    app, term = xui_app(TO_PLAN + steal() + APPLY + PANEL + ["enter"])
     assert app.run("fix") == EXIT_OK
     after = reality(app)
     assert after["target"] == "127.0.0.1:8445"
@@ -98,7 +100,7 @@ def test_fix_moves_reality_to_the_own_domain():
 
 
 def test_fix_rollback_returns_reality_and_ssh():
-    app, _term = xui_app(TO_PLAN + steal() + APPLY + ["enter"])
+    app, _term = xui_app(TO_PLAN + steal() + APPLY + PANEL + ["enter"])
     app.run("fix")
     before_names = ["www.example.net"]
     app.env.terminal.feed(*ROLLBACK)
@@ -109,7 +111,7 @@ def test_fix_rollback_returns_reality_and_ssh():
 
 
 def test_finalize_leaves_only_the_domain():
-    app, _term = xui_app(TO_PLAN + steal() + APPLY + ["enter"])
+    app, _term = xui_app(TO_PLAN + steal() + APPLY + PANEL + ["enter"])
     app.run("fix")
     app.env.clock.advance(timedelta(hours=25).total_seconds())
     app.env.terminal.feed(*LOGIN, "enter", "x")
@@ -120,7 +122,7 @@ def test_finalize_leaves_only_the_domain():
 
 @pytest.mark.parametrize("answer, code", [("enter", EXIT_OK), ("esc", EXIT_PARTIAL)])
 def test_new_ssh_port_is_tried_from_outside(answer, code):
-    keys = TO_PLAN + TO_PORT + ["space"] + APPLY + [answer, "enter"]
+    keys = TO_PLAN + TO_PORT + ["space"] + APPLY + [answer] + PANEL + ["enter"]
     app, term = xui_app(keys)
     assert app.run("fix") == code
     change = next(c for c in last_run(app)["changes"] if c["fixId"] == "ssh.port")
@@ -136,7 +138,7 @@ def test_new_ssh_port_is_tried_from_outside(answer, code):
 
 
 def test_panel_error_while_writing_reality_undoes_it():
-    app, _term = xui_app(TO_PLAN + steal() + APPLY + ["enter"])
+    app, _term = xui_app(TO_PLAN + steal() + APPLY + PANEL + ["enter"])
     app.env.xui_transport.fail("POST", "panel/api/inbounds/update/1", 500)
     assert app.run("fix") == EXIT_PARTIAL
     assert reality(app)["target"] == "www.example.net:443"

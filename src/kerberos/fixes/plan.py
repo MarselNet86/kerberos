@@ -40,6 +40,7 @@ PANEL_ORDER = (
     "host.fingerprint",
     "xhttp.padding",
     "xhttp.uplink_get",
+    "xui.links_domain",
     "panel.portal",
     "xui.panel_hide",
 )
@@ -48,8 +49,9 @@ PANEL_NODE_FIXES = {"xhttp.padding"}
 # Fixes that wait for input in S7: a domain with matching DNS, a confirmed list of nets,
 # the login of the portal (§10.10).
 NEEDS_INPUT = {"self_steal", "cdn.edge_only", "panel.portal"}
-# Changes of how the person gets in: never marked by default nor by `a` (§6 S7).
-PERSON_MARKS = {"ssh.port", "ssh.panel_only", "xui.panel_hide", "panel.portal"}
+# Changes of how the person gets in: never marked by default nor by `a` (§6 S7). The 3x-ui
+# panel moves by default since K31: the owner wants port 2053 and an IP gone at once.
+PERSON_MARKS = {"ssh.port", "ssh.panel_only", "panel.portal"}
 
 # Fixes this version of KERBEROS can apply; the rest stay findings in the report.
 IMPLEMENTED = {
@@ -72,6 +74,7 @@ IMPLEMENTED = {
     "watch.install",
     "panel.portal",
     "xui.panel_hide",
+    "xui.links_domain",
 }
 ACCESS_FIXES = {"ssh.key_only", "ssh.port", "hostkeys.regenerate", "ssh.panel_only"}
 RISK_RANK = {"high": 0, "medium": 1, "low": 2, "info": 3}
@@ -173,9 +176,24 @@ def build_plan(
         facts = (data.nodes[0].facts or {}) if data.nodes else {}
         taken = {i.params.get("port") for i in items.values() if i.fix_id == "ssh.port"}
         port = None
-        while not info.get("envPort") and port in (None, *taken):
-            port = choose_port(facts, rng)  # XUI_PORT pins the port: only the path moves
-        hide.params = {"port": port}
+        # Port and path move only when the panel is exposed; on an IP alone only the
+        # domain changes (K31). XUI_PORT pins the port: only the path moves then.
+        exposed = "xui.panel_exposed" in hide.checks
+        while exposed and not info.get("envPort") and port in (None, *taken):
+            port = choose_port(facts, rng)
+        known = xui_domain(data)
+        hide.params = {"port": port, "domain": known, "knownDomain": known}
+    links = items.get(("panel", "xui.links_domain"))
+    if links is not None:
+        steal = next((i for i in items.values() if i.fix_id == "self_steal"), None)
+        if steal is not None and steal.blocked is None:
+            # Self-steal puts the links on its domain itself, right after Reality (§7.6).
+            del items[links.key]
+            steal.checks.append("xui.ip_only")
+        else:
+            links.params = {"domain": xui_domain(data)}
+            if not links.params["domain"]:
+                links.blocked = "need_domain"
     for item in list(items.values()):
         node = data.node_data(item.node_uuid or "")
         facts = node.facts if node else {}
@@ -224,7 +242,8 @@ def build_plan(
         # nets: they get marked once that is done.
         item.selected = (
             item.blocked is None
-            and item.risk in ("high", "medium")
+            # The 3x-ui panel on an IP is a low risk, yet the owner wants it moved (K31).
+            and (item.risk in ("high", "medium") or item.fix_id == "xui.panel_hide")
             and item.fix_id not in ("watch.install", *PERSON_MARKS, *NEEDS_INPUT)
         )
     node_index = {n.node.uuid: i for i, n in enumerate(data.nodes)}
@@ -336,6 +355,24 @@ def self_steal_blocker(data: CheckInput, node) -> Optional[str]:
     return None
 
 
+def xui_domain(data: CheckInput) -> Optional[str]:
+    """K31: a domain the 3x-ui server has already: the panel's, or the name its Reality
+    shows first, when it resolves to the server's IPv4 (§7.6)."""
+    from kerberos.checks import is_ip
+
+    node = data.nodes[0] if data.nodes else None
+    ip = node.ipv4 if node else None
+    if not ip or data.snapshot.kind != "3x-ui":
+        return None
+    names = [data.snapshot.panel_domain or ""]
+    names += [h.sni for h in data.snapshot.hosts if not h.is_disabled and h.sni]
+    for name in names:
+        name = name.lower().rstrip(".")
+        if name and not is_ip(name) and data.resolves_to(name, [ip]):
+            return name
+    return None
+
+
 def own_params(data: CheckInput, node, names: set) -> dict:
     """K24: the node's own profile when it has none or shares one, the shared one's name,
     the tags that block it, and where its new inbounds go (§10.4)."""
@@ -377,3 +414,16 @@ def follow_admin_key(items: list[PlanItem]) -> None:
         needing = [fixes[f] for f in ("ssh.key_only", "ssh.panel_only") if f in fixes]
         if admin and needing:
             admin.selected = any(item.selected for item in needing)
+
+
+def follow_xui_domain(items: list[PlanItem]) -> None:
+    """K31, S7: the 3x-ui panel moves to the domain «Свой домен» gives the server, once its
+    DNS matches; otherwise to the domain the server had already (or to none)."""
+    hide = next((i for i in items if i.fix_id == "xui.panel_hide"), None)
+    if hide is None:
+        return
+    steal = next((i for i in items if i.fix_id == "self_steal"), None)
+    if steal is not None and steal.selected and steal.params.get("dns") == "ok":
+        hide.params["domain"] = steal.params.get("domain")
+    else:
+        hide.params["domain"] = hide.params.get("knownDomain")

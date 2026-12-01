@@ -20,6 +20,7 @@ from kerberos.fixes.journal import RunStore, iso
 from kerberos.fixes.panel_changes import PANEL_FIXES, undo
 from kerberos.flow import EXIT_OK, EXIT_PANEL, EXIT_ROLLBACK_FAILED
 from kerberos.nodes.transport import NodeAgentError, Target, TransportError
+from kerberos.report.areas import label_key
 from kerberos.report.view import change_target
 from kerberos.screens.check import write_report
 from kerberos.screens.fix import agree, error_text
@@ -41,7 +42,7 @@ def label(app: App, run: dict, change: dict) -> str:
     name = change_target(change["target"], change["params"], names)
     ports = ", ".join(change["params"].get("ports", []))
     text = t(
-        "fix." + change["fixId"] + ".label",
+        label_key(change["fixId"], change["params"]),
         ports=ports,
         port=change["params"].get("port", ""),
         domain=change["params"].get("domain", ""),
@@ -223,7 +224,9 @@ def roll_back(app: App, run: dict, changes: list, client=None) -> list:
 
         if change["fixId"] in PORTAL_FIXES:
             # Files and commands of this server (§10.10): no panel sign-in needed.
-            reason = undo_change(app.env.host, change, ask=lambda diff: ask_diff(app, diff))
+            # The panel's own settings (K31) go back through the client signed in now.
+            reason = undo_change(app.env.host, change, ask=lambda diff: ask_diff(app, diff),
+                                 client=client)  # fmt: skip
             if reason:
                 note_failure(change, reason)
                 failed.append(change)
@@ -312,7 +315,9 @@ def rollback_flow(app: App, run_id: Optional[str] = None) -> int:
         if agree(app, t("rb.title"), Consent(summary, t("rb.accept"), t("rb.keys"))):
             break
     client = None
-    if any(c["fixId"] in PANEL_FIXES for c in chosen):
+    # K31: the 3x-ui panel's own settings (its domain) go back through the panel too.
+    if any(c["fixId"] in PANEL_FIXES or (c["details"] or {}).get("web") is not None
+           for c in chosen):  # fmt: skip
         from kerberos.screens.panel import open_panel
 
         opened = open_panel(app, kind=run["panel"].get("kind", "remnawave"))

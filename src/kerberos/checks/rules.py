@@ -576,14 +576,42 @@ def xui_panel_exposed(data: CheckInput) -> list[Finding]:
                     fix_id="xui.panel_hide" if movable else None)]  # fmt: skip
 
 
-@check("xui.panel_tls", "scanning", "low", None, "manual", panels=("3x-ui",))
+@check("xui.panel_ip", "scanning", "low", "xui.panel_hide", "fix", panels=("3x-ui",))
+def xui_panel_ip(data: CheckInput) -> list[Finding]:
+    """K31: the panel opens by IP (no webDomain). KERBEROS moves it to the server's domain
+    with xui.panel_hide when the domain has a certificate here and the panel can take its
+    settings (§10.10); only a found database lets that fix run at all."""
+    info = data.snapshot.panel_info
+    if not info:
+        return []
+    ok = bool(data.snapshot.panel_domain) or not xui_public(info)
+    return [finding("xui.panel_ip", "panel", ok, {"listen": str(info.get("listen") or "")},
+                    fix_id="xui.panel_hide" if info.get("db") else None)]  # fmt: skip
+
+
+@check("xui.ip_only", "sni", "medium", "xui.links_domain", "fix", panels=("3x-ui",))
+def xui_ip_only(data: CheckInput) -> list[Finding]:
+    """K31: clients' links of this server carry an IP: once it is blocked, every client
+    needs a new subscription; with a domain the A record is enough (§7.6)."""
+    links = (data.snapshot.panel_info or {}).get("links")
+    if links is None:
+        return []
+    ip = list(links.get("ip") or [])
+    evidence = {"inbounds": list(links.get("tags") or [])} if ip else {}
+    return [finding("xui.ip_only", "panel", not ip, evidence,
+                    fix_id="xui.links_domain" if links.get("fixable") else None)]  # fmt: skip
+
+
+@check("xui.panel_tls", "scanning", "low", "xui.panel_hide", "fix", panels=("3x-ui",))
 def xui_panel_tls(data: CheckInput) -> list[Finding]:
-    """The panel on all addresses without TLS: its login and password go in clear."""
+    """The panel on all addresses without TLS: its login and password go in clear. The move
+    to the server's domain brings the domain's certificate along (K31)."""
     info = data.snapshot.panel_info
     if not info:
         return []
     return [finding("xui.panel_tls", "panel", not (xui_public(info) and not info.get("tls")),
-                    {"tls": bool(info.get("tls"))})]  # fmt: skip
+                    {"tls": bool(info.get("tls"))},
+                    fix_id="xui.panel_hide" if info.get("db") else None)]  # fmt: skip
 
 
 @check("xui.panel_2fa", "scanning", "low", None, "manual", panels=("3x-ui",))

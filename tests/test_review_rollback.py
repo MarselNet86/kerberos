@@ -168,7 +168,8 @@ XUI_PORT = ["home", "down"]  # the group «Новый порт SSH» of S7 (K23)
 
 
 def xui_with_new_port():
-    keys = XUI_PLAN + XUI_PORT + ["space", "enter", "enter", "enter", "enter"]
+    # K31: after the new SSH port S8 also waits for the login at the panel's new link.
+    keys = XUI_PLAN + XUI_PORT + ["space", "enter", "enter", "enter", "enter", "enter"]
     app, term = make_app(keys, panel_kind=None, height=44)
     app.run("fix")
     change = next(c for c in last_run(app)["changes"] if c["fixId"] == "ssh.port")
