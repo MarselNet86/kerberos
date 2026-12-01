@@ -35,6 +35,17 @@ PADDING_PLACEMENTS = {"", "queryInHeader", "header", "cookie", "query"}
 PADDING_METHODS = {"", "repeat-x", "tokenish"}
 RANGE = re.compile(r"^(\d+)(?:-(\d+))?$")
 OBFS_FIELDS = ("xPaddingKey", "xPaddingHeader", "xPaddingPlacement", "xPaddingMethod")
+# The table keeps only what differs from the defaults; the read fills in the rest, so a key
+# is there from the release that brought it (K33). Values in the panel's own JSON types.
+DEFAULTS = (
+    ((3, 0), {"subEnableRouting": False, "subRoutingRules": ""}),
+    ((3, 5), {"subIncyEnableRouting": False, "subIncyRoutingRules": ""}),
+    ((3, 8), {"subHappAutoDetect": False, "subHappPingType": ""}),
+)
+# Typed fields of AllSetting: a string there fails the panel's JSON binding.
+BOOLS = {"subEnable", "subJsonEnable", "twoFactorEnable", "subEnableRouting",
+         "subIncyEnableRouting", "subHappAutoDetect"}  # fmt: skip
+INTS = {"webPort", "subPort"}
 
 
 class FakeXui:
@@ -60,6 +71,10 @@ class FakeXui:
         self.csrf: Optional[str] = None
         self.failures: dict = {}
         self.log: list[tuple[str, str, Any]] = []
+        # What the subscription server serves: it reads the settings when it starts, so a
+        # write counts only after a restart of the panel (K33). None: as the table is now.
+        self.served: Optional[dict] = None
+        self.restarts = 0
 
     # -- test helpers ------------------------------------------------------
     def fail(self, method: str, path: str, kind: Union[int, str], times: int = 1) -> None:
@@ -157,6 +172,11 @@ class FakeXui:
             return self._ok(self._settings_view())
         if method == "POST" and path == self.setting_prefix + "update":
             return self._update_settings(data)
+        if method == "POST" and path == self.setting_prefix + "restartPanel":
+            # The real panel answers, then restarts its web server and subscription.
+            self.start_sub()
+            self.restarts += 1
+            return self._ok(None)
         return 404, b"404 page not found"
 
     # -- settings (§7.6 «Настройки», K31) --------------------------------------
@@ -168,8 +188,24 @@ class FakeXui:
     def hides_secrets(self) -> bool:
         return self.release >= (3, 2)
 
+    def _typed(self) -> dict:
+        """Every setting of this release, as the panel's read types it."""
+        view: dict = {}
+        for since, values in DEFAULTS:
+            if self.release >= since:
+                view.update(values)
+        for key, value in self.settings.items():
+            if key in NOT_IN_ALL:
+                continue
+            if key in BOOLS:
+                value = str(value).lower() == "true"
+            elif key in INTS and str(value).isdigit():
+                value = int(value)
+            view[key] = value
+        return view
+
     def _settings_view(self) -> dict:
-        view = {k: v for k, v in self.settings.items() if k not in NOT_IN_ALL}
+        view = self._typed()
         if self.hides_secrets:
             for key, flag in SECRETS.items():
                 view[flag] = bool(str(view.get(key) or "").strip())
@@ -178,17 +214,50 @@ class FakeXui:
             view["hasApiToken"] = False
         return view
 
+    def start_sub(self) -> None:
+        """The subscription server (re)starts and reads the settings (K33)."""
+        self.served = self._typed()
+
+    def sub_headers(self, user_agent: str) -> dict:
+        """Headers of a subscription answer about routing and ping, as 3x-ui sends them:
+        ApplyCommonHeaders and ApplyHappHeaders of internal/sub (v3.0, v3.8, v3.12)."""
+        served = self.served if self.served is not None else self._typed()
+        happ = re.search(r"(?i)\bhapp\b", user_agent) is not None
+        enabled = served.get("subEnableRouting") is True
+        rules = str(served.get("subRoutingRules") or "")
+        headers: dict = {}
+        if self.release < (3, 8):
+            if self.release >= (3, 0):
+                headers["Routing-Enable"] = "true" if enabled else "false"
+        else:
+            # The off values ride the Happ opt-in (AutoDetect): they reach every Happ client.
+            managed = served.get("subHappAutoDetect") is True and happ
+            if enabled:
+                headers["Routing-Enable"] = "true"
+            elif managed:
+                headers["Routing-Enable"] = "0"
+            ping = str(served.get("subHappPingType") or "").strip()
+            if managed and ping:
+                headers["Ping-Type"] = "proxy" if ping.lower() == "http" else ping
+        if rules.strip():
+            headers["Routing"] = rules
+        return headers
+
     def _update_settings(self, data: Any) -> tuple[int, bytes]:
         if not isinstance(data, dict):
             raise ContractError("settings update body must be an object")
-        known = {k for k in self.settings if k not in NOT_IN_ALL}
-        missing = known - set(data)
+        missing = set(self._typed()) - set(data)
         if missing:
             # The panel saves every field: what is not sent would be zeroed.
             raise ContractError(f"settings update without {sorted(missing)}")
         flags = {k for k in data if k.startswith("has") and isinstance(data[k], bool)}
         if flags:
             raise ContractError(f"settings update with read-only flags {sorted(flags)}")
+        typed = {k for k in data if (k in BOOLS and not isinstance(data[k], bool)) or (
+            k in INTS and (isinstance(data[k], bool) or not isinstance(data[k], int)))}  # fmt: skip
+        if typed:
+            # Gin binds the body into AllSetting: "true" for a bool fails the whole write.
+            raise ContractError(f"settings update with mistyped {sorted(typed)}")
         cert, key = str(data.get("webCertFile") or ""), str(data.get("webKeyFile") or "")
         if bool(cert) != bool(key):
             return self._fail("both the certificate and its key are needed")

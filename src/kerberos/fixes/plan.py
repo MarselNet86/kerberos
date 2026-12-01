@@ -43,6 +43,9 @@ PANEL_ORDER = (
     "xui.fingerprint",
     "xui.padding",
     "xui.links_domain",
+    # K33: the subscription settings of 3x-ui, the routing before the ping type that needs it.
+    "xui.sub_routing",
+    "xui.ping_type",
     "panel.portal",
     "xui.panel_hide",
 )
@@ -79,6 +82,8 @@ IMPLEMENTED = {
     "xui.links_domain",
     "xui.fingerprint",
     "xui.padding",
+    "xui.sub_routing",
+    "xui.ping_type",
 }
 # K34: fixes of 3x-ui inbounds; the plan item names them by tag, as the finding does.
 XUI_INBOUND_FIXES = {"xui.fingerprint", "xui.padding"}
@@ -252,6 +257,9 @@ def build_plan(
             and (item.risk in ("high", "medium") or item.fix_id == "xui.panel_hide")
             and item.fix_id not in ("watch.install", *PERSON_MARKS, *NEEDS_INPUT)
         )
+    from kerberos.fixes import xui_subscription
+
+    xui_subscription.plan(items, data)  # K33: the person's own profile, the ping type
     node_index = {n.node.uuid: i for i, n in enumerate(data.nodes)}
     return sorted(items.values(), key=lambda i: order_key(i, node_index))
 

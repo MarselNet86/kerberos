@@ -118,13 +118,12 @@ def test_the_end_lists_the_steps_left_with_lines_to_copy():
     app, term = xui_fix(TO_START + GO + PANEL + OUT)
     app.run("fix")
     end = flat(titled(term, "done.title")[-1])
-    assert t("final.block.todo", n=3) in end
+    assert t("final.block.todo", n=2) in end
     assert f"A {t('todo.your_domain')} → {XUI_IP}" in end, "the record for the domain"
     assert "kerberos fix" in end, "and the command to run again"
-    assert t("todo.xui_routing")[:40] in end
-    path = RunStore(app.env.state, app.env.clock).path(last_run(app)["runId"]) / "report.md"
-    assert "grep -o 'happ://[^ ]*'" in end
-    assert "happ://routing/onadd/" in path.read_text(encoding="utf-8"), "grep finds it there"
+    # K33: KERBEROS turns the routing on itself; the line to paste is left only to panels
+    # before v3.2 (test_xui_subscription.py).
+    assert t("todo.xui_routing")[:40] not in end
 
 
 def test_no_key_of_the_person_gives_the_ssh_copy_id_line():
@@ -139,7 +138,8 @@ def test_no_key_of_the_person_gives_the_ssh_copy_id_line():
 
 def test_a_task_that_fails_says_why():
     app, term = xui_fix(TO_START + GO + OUT)
-    app.env.xui_transport.fail("POST", "panel/api/setting/update", 500)
+    # K33: the routing of the subscription writes the settings first, the panel second.
+    app.env.xui_transport.fail("POST", "panel/api/setting/update", 500, times=2)
     app.env.host.databases[XUI_DB]["webDomain"] = ""
     # The panel goes back once no domain can be written: here the CLI refuses the port.
     from kerberos.host import CommandResult

@@ -28,6 +28,8 @@ PANEL_ITEMS = {
     "xui.links_domain",
     "xui.fingerprint",
     "xui.padding",
+    "xui.sub_routing",
+    "xui.ping_type",
 }
 PING_TYPE = "proxy-head"
 
@@ -152,6 +154,8 @@ class PanelFixes:
             "xui.links_domain": self.links_domain,
             "xui.fingerprint": self.xui_inbounds,
             "xui.padding": self.xui_inbounds,
+            "xui.sub_routing": self.xui_subscription,
+            "xui.ping_type": self.xui_subscription,
         }[item.fix_id]
         self.engine.event("backup", item, "running")
         self.current = None
@@ -273,6 +277,18 @@ class PanelFixes:
         xui_inbounds.write(self.client, change, self.engine.store, self.engine.run["runId"],
                            self.engine.save, address=node.address if node else "",
                            rng=rng)  # fmt: skip
+        return change
+
+    def xui_subscription(self, item: Any) -> Change:
+        """K33: the routing or the ping type in the subscription settings of 3x-ui (§7.6)."""
+        from kerberos.fixes import xui_subscription
+
+        change = self.change(item.fix_id, item.target, {})
+        name = f"xui-subscription-{change['changeId'][:8]}"
+        refusal = xui_subscription.write(self.client, change, self.engine.save,
+                                         lambda old: self.snapshot(change, name, old))  # fmt: skip
+        if refusal:
+            raise Refused(refusal)
         return change
 
     def reserve(self, item: Any) -> Change:
@@ -435,6 +451,10 @@ class PanelFixes:
                 from kerberos.fixes import xui_inbounds
 
                 return xui_inbounds.matches(self.client, change)
+            if item.fix_id in ("xui.sub_routing", "xui.ping_type"):
+                from kerberos.fixes import xui_subscription
+
+                return xui_subscription.matches(self.client, change)
             if item.fix_id == "sub.ping_type":
                 headers = self.client.sub_settings().headers
                 return any(k.lower() == "ping-type" for k in headers)
