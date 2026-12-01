@@ -391,3 +391,17 @@ def test_the_renewal_hook_restarts_the_panel_for_its_domain_only(tmp_path, linea
     assert killed.exists() is hup
     if hup:
         assert killed.read_text().split() == ["-HUP", "4242"]
+
+
+def test_every_list_names_the_domain_of_the_panel():
+    from kerberos.report.areas import fix_short, label_key
+
+    both = {"port": 24865, "domain": "vpn.example.com"}
+    assert t(label_key("xui.panel_hide", both), **both).startswith("Панель 3x-ui на домен")
+    assert label_key("xui.panel_hide", {"port": None, "domain": "vpn.example.com"}).endswith(
+        ".domain_only")  # fmt: skip
+    assert (
+        label_key("xui.panel_hide", {"port": 24865, "domain": None}) == "fix.xui.panel_hide.label"
+    )
+    assert fix_short("xui.panel_hide", both) == t("fix.xui.panel_hide.short.domain")
+    assert fix_short("xui.links_domain") == t("fix.xui.links_domain.short")

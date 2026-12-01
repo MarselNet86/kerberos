@@ -20,6 +20,7 @@ from kerberos.fixes.journal import RunStore, iso
 from kerberos.fixes.panel_changes import PANEL_FIXES, undo
 from kerberos.flow import EXIT_OK, EXIT_PANEL, EXIT_ROLLBACK_FAILED
 from kerberos.nodes.transport import NodeAgentError, Target, TransportError
+from kerberos.report.areas import label_key
 from kerberos.report.view import change_target
 from kerberos.screens.check import write_report
 from kerberos.screens.fix import agree, error_text
@@ -41,7 +42,7 @@ def label(app: App, run: dict, change: dict) -> str:
     name = change_target(change["target"], change["params"], names)
     ports = ", ".join(change["params"].get("ports", []))
     text = t(
-        "fix." + change["fixId"] + ".label",
+        label_key(change["fixId"], change["params"]),
         ports=ports,
         port=change["params"].get("port", ""),
         domain=change["params"].get("domain", ""),

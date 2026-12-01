@@ -36,6 +36,7 @@ from kerberos.report.areas import (
     area_title,
     fix_short,
     joined,
+    label_key,
     plan_group,
     where,
 )
@@ -408,10 +409,7 @@ def fix_label(app: App, item: Any) -> str:
     params = item.params if isinstance(item, PlanItem) else item["params"]
     ports = ", ".join(params.get("ports", []))
     spare = params.get("reserve")
-    key = f"fix.{fix_id}.label"
-    if fix_id == "xui.panel_hide" and params.get("domain"):
-        key += ".domain" if params.get("port") else ".domain_only"  # K31
-    label = t(key, ports=ports, port=params.get("port", ""),
+    label = t(label_key(fix_id, params), ports=ports, port=params.get("port", ""),
               domain=params.get("domain") or "…", nets=len(params.get("nets") or []),
               reserve=app.session_name(spare) if spare else "",
               profile=params.get("profile", ""))  # fmt: skip
@@ -726,7 +724,8 @@ def group_row(app: App, session: Session, items: list[PlanItem], row: PlanRow) -
     else:
         right = Text(targets_where(app, session, chosen), style="muted")
     key = f"plan.group.{row.group}.desc"  # a group of one measure says what it does
-    measures = t(key) if key in TEXT else joined(fix_short(item.fix_id) for item in chosen)
+    measures = t(key) if key in TEXT else joined(fix_short(item.fix_id, item.params)
+                                                 for item in chosen)  # fmt: skip
     return BlockRow([Text(mark_of(items, row)), Text(area_title(row.group), style="bold"),
                      Text(measures), right], muted=not free)  # fmt: skip
 
@@ -1071,7 +1070,8 @@ def area_changes(app: App, session: Session, chosen: list[PlanItem]) -> list[tup
                                       for i in same)  # fmt: skip
                     parts.append(f"{fix_short(fix_id)}: {ports}")
                 else:
-                    parts.append(f"{fix_short(fix_id)} ({targets_where(app, session, same)})")
+                    short = fix_short(fix_id, same[0].params)
+                    parts.append(f"{short} ({targets_where(app, session, same)})")
         result.append((area_title(area), "; ".join(parts)))
     for item in chosen:
         renewals = node_renewals(session, item.target) if item.fix_id == "self_steal" else []
@@ -1451,7 +1451,7 @@ def done_blocks(app: App, session: Session, run: dict, findings: list) -> list[B
         if area == "domain" and domains:
             measures = joined(domains, 3)  # which names the nodes answer to now
         else:
-            measures = joined([fix_short(c["fixId"]) for c in changes], 4)
+            measures = joined([fix_short(c["fixId"], c["params"]) for c in changes], 4)
         rows.append(BlockRow([Text(SYMBOL_OK, style="ok"), Text(area_title(area), style="bold"),
                               Text(measures), Text(where(nodes, others), style="muted")],
                              change_texts(app, session, changes), key=("done", area)))  # fmt: skip

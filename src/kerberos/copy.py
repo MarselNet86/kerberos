@@ -603,6 +603,8 @@ TEXT: dict[str, str] = {
         "Панель 3x-ui на домен {domain}: новый порт и секретный путь"
     ),
     "fix.xui.panel_hide.label.domain_only": "Панель 3x-ui на домен {domain}",
+    "fix.xui.panel_hide.short.domain": "панель на своём домене, новый порт и секретный путь",
+    "fix.xui.panel_hide.short.domain_only": "панель на своём домене",
     "fix.xui_domain.warning": (
         "Панель 3x-ui откроется по адресу https://{domain} с сертификатом этого домена, по IP "
         "она больше не откроется. После переключения KERBEROS попросит войти по новой ссылке; "
