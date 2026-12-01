@@ -260,7 +260,8 @@ XUI_TO_PLAN += ["enter", "enter", "enter"]  # S2, S4 summaries, S6 → S7
 
 
 def xui(extra, height=44, host=None):
-    keys = XUI_TO_PLAN + XUI_LAST_ROW + ["space"] + APPLY + list(extra)
+    # K31: the panel row is marked by default, no space for it any more.
+    keys = XUI_TO_PLAN + XUI_LAST_ROW + APPLY + list(extra)
     app, term = make_app(keys, panel_kind=None, height=height, host=host)
     return app, term
 
@@ -336,13 +337,14 @@ def test_hup_goes_to_the_main_process_only():
     assert not any(c[:2] == ("systemctl", "kill") for c in host.calls), "Xray is in the cgroup"
 
 
-def test_xui_panel_row_is_never_marked_by_default_or_by_a():
-    keys = XUI_TO_PLAN + ["a", "esc", "q", "enter"]
+def test_xui_panel_row_is_marked_by_default():
+    """K31: the owner wants port 2053 and the panel on an IP gone at once."""
+    keys = XUI_TO_PLAN + ["esc", "q", "enter"]
     app, term = make_app(keys, panel_kind=None, height=44)
     app.run("fix")
     rows = [line for frame in term.frames if t("plan.title") in frame.splitlines()[0]
             for line in frame.splitlines() if t("area.panel_login") in line]  # fmt: skip
-    assert rows and all("[ ]" in line for line in rows)
+    assert rows and all("[✓]" in line for line in rows)
 
 
 def test_masking_hides_the_secret_path_on_screen_and_in_the_report():
@@ -502,15 +504,23 @@ def test_whole_rollback_on_3x_ui_after_a_panel_move_and_a_self_steal():
     from kerberos.demo.xui import XUI_DOMAIN
 
     keys = XUI_TO_PLAN + ["a", "a", "end", "d"] + list(XUI_DOMAIN) + ["enter"]
-    keys += XUI_LAST_ROW[2:] + ["space"] + APPLY + ["enter", "enter"]
+    keys += XUI_LAST_ROW[2:] + APPLY + ["enter", "enter"]
     app, _term = make_app(keys, panel_kind=None, height=44)
     assert app.run("fix") == EXIT_OK
-    run, _change = portal_change(app, "xui.panel_hide")
+    run, change = portal_change(app, "xui.panel_hide")
     assert any(c["fixId"] == "xui.reality" and c["state"] == "applied" for c in run["changes"])
+    settings = app.env.host.databases[XUI_DB]
+    # K31: the panel follows the server to its domain, with that domain's certificate.
+    assert settings["webDomain"] == XUI_DOMAIN == app.env.xui_transport.domain
+    assert settings["webCertFile"] == f"/etc/letsencrypt/live/{XUI_DOMAIN}/fullchain.pem"
+    assert change["details"]["web"] == {"webDomain": "", "webCertFile": "", "webKeyFile": ""}
+    hook = app.env.host.files[portal.XUI_HOOK]
+    assert f"*/live/{XUI_DOMAIN})" in hook and app.env.host.modes[portal.XUI_HOOK] == 0o755
     login = typed("admin") + ["enter"] + typed("pw") + ["enter"]
     app.env.terminal.feed("enter", "enter", "enter", *login, "x")
     assert app.run("rollback") == EXIT_OK
     reality = app.env.xui_transport.stream(1)["realitySettings"]
     assert XUI_DOMAIN not in reality.get("serverNames", [])
-    settings = app.env.host.databases[XUI_DB]
     assert (settings["webPort"], settings["webBasePath"]) == ("2053", "/")
+    assert (settings["webDomain"], settings["webCertFile"]) == ("", "")
+    assert app.env.xui_transport.domain is None and portal.XUI_HOOK not in app.env.host.files

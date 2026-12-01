@@ -223,7 +223,9 @@ def roll_back(app: App, run: dict, changes: list, client=None) -> list:
 
         if change["fixId"] in PORTAL_FIXES:
             # Files and commands of this server (§10.10): no panel sign-in needed.
-            reason = undo_change(app.env.host, change, ask=lambda diff: ask_diff(app, diff))
+            # The panel's own settings (K31) go back through the client signed in now.
+            reason = undo_change(app.env.host, change, ask=lambda diff: ask_diff(app, diff),
+                                 client=client)  # fmt: skip
             if reason:
                 note_failure(change, reason)
                 failed.append(change)
@@ -312,7 +314,9 @@ def rollback_flow(app: App, run_id: Optional[str] = None) -> int:
         if agree(app, t("rb.title"), Consent(summary, t("rb.accept"), t("rb.keys"))):
             break
     client = None
-    if any(c["fixId"] in PANEL_FIXES for c in chosen):
+    # K31: the 3x-ui panel's own settings (its domain) go back through the panel too.
+    if any(c["fixId"] in PANEL_FIXES or (c["details"] or {}).get("web") is not None
+           for c in chosen):  # fmt: skip
         from kerberos.screens.panel import open_panel
 
         opened = open_panel(app, kind=run["panel"].get("kind", "remnawave"))

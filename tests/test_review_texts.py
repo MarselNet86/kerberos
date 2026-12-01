@@ -197,7 +197,8 @@ def test_finalize_lists_what_stays_and_what_goes():
 
 def test_3xui_finalize_lists_what_stays_and_what_goes():
     keys = CHOOSE_XUI + XUI_LOGIN + ["enter", "enter"]  # S4 summary, S6
-    keys += ["end", "d"] + list(XUI_DOMAIN) + ["enter"] + APPLY  # its domain: the last row
+    keys += ["end", "d"] + list(XUI_DOMAIN) + ["enter"]  # its domain: the last row
+    keys += APPLY[:2] + ["enter"] + APPLY[2:]  # K31: the login at the panel's new link
     app, term = make_app(keys, panel_kind=None, height=44)
     assert app.run("fix") == EXIT_OK
     name = store_of(app).runs()[0]["pending"][0]["nodeName"]

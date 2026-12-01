@@ -140,7 +140,9 @@ def test_second_reality_inbound_does_not_undo_self_steal():
 
 
 def test_disabled_3xui_reality_is_no_finding_and_does_not_undo_self_steal():
-    app, _term = make_app(X_TO_PLAN + X_STEAL + APPLY + DONE, panel_kind=None, height=44)
+    # K31: S8 also waits for the login at the panel's new link (Enter).
+    app, _term = make_app(X_TO_PLAN + X_STEAL + APPLY + ["enter"] + DONE, panel_kind=None,
+                          height=44)  # fmt: skip
     old = reality_stream()
     old["realitySettings"].update(serverNames=["old.example.net"], target="old.example.net:443")
     app.env.xui_transport.inbounds.append(

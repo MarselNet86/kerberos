@@ -45,6 +45,7 @@ FIX_AREA = {
     "sub.templates": "subscription",
     "sub.ping_type": "subscription",
     "host.fingerprint": "subscription",
+    "xui.links_domain": "subscription",
     "watch.install": "watch",
 }
 

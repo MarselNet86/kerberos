@@ -26,6 +26,7 @@ from kerberos.fixes.plan import (
     PlanItem,
     build_plan,
     follow_admin_key,
+    follow_xui_domain,
 )
 from kerberos.flow import BACK, EXIT_OK, NEXT
 from kerberos.report.areas import (
@@ -90,7 +91,13 @@ def warning_of(item: PlanItem, kind: str = "remnawave") -> Optional[str]:
         return t("fix.portal.warning")
     if item.fix_id == "xui.panel_hide":
         port = item.params.get("port")
-        return t("fix.xui_hide.warning", port=port) if port else t("fix.xui_hide.warning.path")
+        if port:
+            return t("fix.xui_hide.warning", port=port)
+        if "xui.panel_exposed" in item.checks:
+            return t("fix.xui_hide.warning.path")
+        return None  # only the domain moves: its own warning (extra_warnings)
+    if item.fix_id == "xui.links_domain":
+        return t("fix.xui_links.warning", domain=item.params.get("domain") or "…")
     return None
 
 
@@ -99,7 +106,15 @@ def extra_warnings(app: App, session: Session, item: PlanItem) -> list[str]:
 
     On 3x-ui there is neither: the inbounds keep their config, the server its Xray.
     """
-    if item.fix_id != "self_steal" or session.snapshot.kind == "3x-ui":
+    if session.snapshot.kind == "3x-ui":
+        # K31: the panel and the links follow the server's domain.
+        domain = item.params.get("domain")
+        if item.fix_id == "xui.panel_hide" and domain:
+            return [t("fix.xui_domain.warning", domain=app.mask(domain))]
+        if item.fix_id == "self_steal" and "xui.ip_only" in item.checks:
+            return [t("fix.xui_links.warning", domain=app.mask(domain or "…"))]
+        return []
+    if item.fix_id != "self_steal":
         return []
     texts = [t("fix.profile.warning")]
     node = session.data["input"].node_data(item.node_uuid or "")
@@ -187,6 +202,9 @@ def domain_candidates(session: Session, item: PlanItem, last: dict) -> list[tupl
     found = []
     if last.get(node.uuid):
         found.append((last[node.uuid], t("plan.domain.from.last")))
+    if session.snapshot.kind == "3x-ui" and session.snapshot.panel_domain:
+        # K31: the panel runs on this very server, its domain is the server's.
+        found.append((session.snapshot.panel_domain, t("plan.domain.from.panel")))
     found.append((node.address, t("plan.domain.from.node")))
     for host in session.snapshot.node_hosts(node):
         if not host.is_disabled and not host.is_hidden:
@@ -200,6 +218,8 @@ def prefill_domains(app: App, session: Session, items: list[PlanItem]) -> None:
     resolves to the node (§6 S7). The panel's own domain never is one."""
     location = session.location
     panel_domain = ((location.panel_domain if location else "") or "").lower()
+    if session.snapshot.kind == "3x-ui":
+        panel_domain = ""  # K31: on 3x-ui the panel's domain is this server's own
     taken = {i.params.get("domain") for i in items if i.fix_id == "self_steal"}
     sources: dict = session.data.setdefault("domain_from", {})
     last = last_domains(app)
@@ -388,7 +408,10 @@ def fix_label(app: App, item: Any) -> str:
     params = item.params if isinstance(item, PlanItem) else item["params"]
     ports = ", ".join(params.get("ports", []))
     spare = params.get("reserve")
-    label = t(f"fix.{fix_id}.label", ports=ports, port=params.get("port", ""),
+    key = f"fix.{fix_id}.label"
+    if fix_id == "xui.panel_hide" and params.get("domain"):
+        key += ".domain" if params.get("port") else ".domain_only"  # K31
+    label = t(key, ports=ports, port=params.get("port", ""),
               domain=params.get("domain") or "…", nets=len(params.get("nets") or []),
               reserve=app.session_name(spare) if spare else "",
               profile=params.get("profile", ""))  # fmt: skip
@@ -822,6 +845,7 @@ def step_plan(app: App, session: Session) -> Any:
 
     def body(_w: int, _height: int) -> RenderableType:
         follow_admin_key(items)
+        follow_xui_domain(items)
         layout()
         tail: list[RenderableType] = []
         row = current()
@@ -1016,7 +1040,10 @@ def area_changes(app: App, session: Session, chosen: list[PlanItem]) -> list[tup
                 domains = ", ".join(f"{app.mask(i.params.get('domain') or '…')} "
                                     f"({app.mask(app.session_name(i.node_uuid))})"
                                     for i in steals)  # fmt: skip
-                parts.append(t("consent.domain.xui" if xui else "consent.domain", domains=domains))
+                links = any("xui.ip_only" in i.checks for i in steals)
+                key = ("consent.domain.xui.links" if links else "consent.domain.xui") if xui else (
+                    "consent.domain")  # fmt: skip
+                parts.append(t(key, domains=domains))
             owns = [f"{app.mask(app.session_name(i.node_uuid))} → {i.params['ownProfile']}"
                     for i in steals if i.params.get("ownProfile")]  # fmt: skip
             if owns:
