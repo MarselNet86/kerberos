@@ -122,6 +122,7 @@ XUI_KEYS = (
     "subListen",
     "subPort",
     "subPath",
+    "subDomain",
     "twoFactorEnable",
     # K29: the routing the subscription hands out; no secrets among them.
     "subEnableRouting",
@@ -171,6 +172,8 @@ def discover_xui(host: Host) -> Optional[PanelLocation]:
         "listen": listen,
         "subPort": sub_port if settings.get("subEnable", "").lower() == "true" else 0,
         "twoFactor": settings.get("twoFactorEnable", "").lower() == "true",
+        # K31: with a domain of the subscription its links carry it (and IP requests get 403).
+        "subDomain": (settings.get("subDomain") or "").strip().lower(),
         # Where the CLI of §10.10 writes and KERBEROS reads back; XUI_PORT pins the port.
         "db": f"{folder}/x-ui.db" if folder else XUI_DB,
         "dbFolder": folder,

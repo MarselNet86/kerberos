@@ -34,6 +34,16 @@ INBOUNDS = "panel/api/inbounds/list"
 INBOUND = "panel/api/inbounds/get/{id}"
 UPDATE = "panel/api/inbounds/update/{id}"
 ONLINES = "panel/api/inbounds/onlines"
+# v3.4 moved the settings under the API (so an API token drives them too); v3.2-v3.3 have
+# them at panel/setting/.
+SETTING_PREFIXES = ("panel/api/setting/", "panel/setting/")
+# From v3.2 the settings read hides the secrets behind these flags and a blank value
+# means "unchanged" on write (§7.6 «Настройки», K31); before, they came in clear.
+REDACTION_MARK = "hasTwoFactorToken"
+
+
+class SettingsTooOld(Exception):
+    """The panel would hand KERBEROS its secrets in clear: its settings are not written."""
 
 
 class XuiSession:
@@ -76,6 +86,7 @@ class XuiClient:
         self.domain = domain  # 3x-ui answers 403 when Host is not its webDomain
         self.csrf: Optional[str] = None
         self.calls: list[tuple[str, str]] = []
+        self.setting_prefix: Optional[str] = None  # where this panel keeps its settings
 
     # -- transport -----------------------------------------------------
     def request(self, method: str, path: str, body: Optional[dict] = None) -> Any:
@@ -178,6 +189,48 @@ class XuiClient:
         body["streamSettings"] = json.dumps(stream, ensure_ascii=False)
         self.request("POST", UPDATE.format(id=ident), body)
         return self.inbound(ident)
+
+    def update_inbound_fields(self, ident: int, fields: dict) -> dict:
+        """Top-level fields of one inbound (shareAddr, K31), the rest as just read."""
+        current = self.inbound(ident)
+        body = {key: value for key, value in current["raw"].items() if key != "clientStats"}
+        body["settings"] = json.dumps(current["settings"], ensure_ascii=False)
+        body["sniffing"] = json.dumps(current["sniffing"], ensure_ascii=False)
+        body["streamSettings"] = json.dumps(current["streamSettings"], ensure_ascii=False)
+        body.update(fields)
+        self.request("POST", UPDATE.format(id=ident), body)
+        return self.inbound(ident)
+
+    def settings(self) -> dict:
+        """All settings of the panel, with its secrets hidden (v3.2+); older panels refused."""
+        raw = None
+        for prefix in [self.setting_prefix] if self.setting_prefix else SETTING_PREFIXES:
+            try:
+                raw = self.request("POST", prefix + "all")
+            except PanelError as exc:
+                if exc.status == 404 and not self.setting_prefix:
+                    continue
+                raise
+            self.setting_prefix = prefix
+            break
+        else:
+            raise SettingsTooOld()
+        if not isinstance(raw, dict):
+            raise PanelError("bad_response", operation="POST /setting/all", detail="not an object")
+        if REDACTION_MARK not in raw:
+            raise SettingsTooOld()
+        return raw
+
+    def update_settings(self, changes: dict) -> dict:
+        """Read all, change these keys, write all back: the panel saves every field it is
+        sent and would zero the rest. Returns the old values of the changed keys."""
+        current = self.settings()
+        old = {key: current.get(key) for key in changes}
+        body = {key: value for key, value in current.items()
+                if not (key.startswith("has") and isinstance(value, bool))}  # fmt: skip
+        body.update(changes)
+        self.request("POST", f"{self.setting_prefix}update", body)
+        return old
 
     def online(self) -> int:
         try:

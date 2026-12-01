@@ -27,12 +27,16 @@ SETTINGS = {
     "webPort": "2053",
     "webBasePath": "/",
     "webCertFile": "",
+    "webKeyFile": "",
     "webDomain": "",
+    "subDomain": "",
     "subEnable": "true",
     "subListen": "",
     "subPort": "2096",
     "subPath": "/sub/",
     "twoFactorEnable": "false",
+    "twoFactorToken": "",
+    "tgBotToken": "",
 }
 
 
@@ -59,7 +63,7 @@ def reality_stream() -> dict:
 
 
 def build_xui() -> FakeXui:
-    panel = FakeXui(version=3, accept_any_login=True)
+    panel = FakeXui(version=3, accept_any_login=True, release=(3, 11))
     clients = [{"id": f"00000000-0000-4000-8000-00000000000{i}", "email": f"demo-user-{i}",
                 "flow": "xtls-rprx-vision", "enable": True} for i in (1, 2, 3)]  # fmt: skip
     panel.inbounds = [
@@ -103,6 +107,12 @@ def xui_node() -> FakeNode:
     return node
 
 
+def has_certificate(node, path: str) -> bool:
+    """A file of a certbot certificate the server has: self-steal issues one (§10.4)."""
+    certs = ((node.state.get("facts") or {}).get("certbot") or {}).get("certs") or []
+    return any(path.startswith(f"/etc/letsencrypt/live/{c['domain']}/") for c in certs)
+
+
 def ip_addr() -> str:
     return json.dumps([
         {"ifname": "lo", "addr_info": [{"family": "inet", "local": "127.0.0.1", "scope": "host"}]},
@@ -130,6 +140,8 @@ def attach_xui_cli(host, panel) -> None:
         table = host.databases[XUI_DB]
         panel.base = base_path(table.get("webBasePath", "/"))
         panel.port = int(table.get("webPort") or 2053)
+        # The web server reads its domain at start: with one, any other Host gets 403.
+        panel.domain = (table.get("webDomain") or "").strip() or None
         return CommandResult(0)
 
     host.on([XUI_BIN, "setting"], setting)
@@ -146,6 +158,9 @@ def attach_xui(env) -> None:
     env.transport.nodes[node.address] = node
     host = env.host
     host.databases[XUI_DB] = dict(SETTINGS)
+    # The settings API writes the same table the SQLite read sees (§7.6, K31).
+    env.xui_transport.settings = host.databases[XUI_DB]
+    env.xui_transport.exists = lambda path: has_certificate(node, path)
     host.on([XUI_BIN, "-v"], CommandResult(0, f"{XUI_VERSION}\n"))
     attach_xui_cli(host, env.xui_transport)
     host.on(["ip", "-j", "addr", "show"], CommandResult(0, ip_addr()))
