@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import re
 from typing import Any, Optional
 
+from kerberos.fixes.xhttp import PADDING_KEYS
 from kerberos.panel.errors import PanelError
 from kerberos.panel.model import Host, Inbound, Node, PanelSnapshot, Profile
 
@@ -159,6 +161,85 @@ def client_fingerprint(stream: dict) -> str:
         if isinstance(block, dict) and isinstance(block.get("settings"), dict):
             return str(block["settings"].get("fingerprint") or "")
     return ""
+
+
+# -- K34: what a link carries of the fingerprint and the XHTTP padding (§7.6) ------------
+SECURITY_BLOCKS = {"reality": "realitySettings", "tls": "tlsSettings"}
+QUIC = {"hysteria", "hysteria2", "tuic"}  # TLS over QUIC: no uTLS fingerprint to show
+PADDING_FIELDS = PADDING_KEYS  # bytes, then obfuscation and the four it brings along
+# The range the 3x-ui form puts into every XHTTP inbound, and the one Xray takes without
+# any: the same on every server, so it is no padding of the inbound's own.
+DEFAULT_RANGES = {"", "0", "100-1000"}
+VERSION = re.compile(r"^v?(\d+)\.")
+
+
+def security_block(stream: dict) -> Optional[str]:
+    """realitySettings or tlsSettings: where the link takes its fingerprint from."""
+    block = SECURITY_BLOCKS.get(str(stream.get("security") or ""))
+    return block if block and isinstance(stream.get(block), dict) else None
+
+
+def internal_only(listen: str) -> bool:
+    """A loopback or socket listen: the link of such an inbound shows the security of the
+    inbound it stands behind (3x-ui `projectThroughFallbackMaster`)."""
+    if listen[:1] in ("@", "/"):
+        return True
+    return is_ip(listen) and ipaddress.ip_address(listen.strip("[]")).is_loopback
+
+
+def shows_fingerprint(protocol: str, listen: str, stream: dict) -> bool:
+    """The link of this inbound carries a uTLS fingerprint of its own: Reality or TLS over
+    TCP, on an address clients reach."""
+    if protocol not in LINKED or protocol in QUIC or internal_only(listen or ""):
+        return False
+    return security_block(stream) is not None
+
+
+def needs_fingerprint(protocol: str, listen: str, stream: dict) -> bool:
+    """xui.fingerprint: the link of this inbound carries no uTLS fingerprint of a browser."""
+    if not shows_fingerprint(protocol, listen, stream):
+        return False
+    block = str(security_block(stream))
+    if client_fingerprint({block: stream[block]}):
+        return False
+    proxies = stream.get("externalProxy")
+    if (
+        block == "tlsSettings"
+        and isinstance(proxies, list)
+        and proxies
+        and all(isinstance(p, dict) and p.get("fingerprint") for p in proxies)
+    ):
+        return False  # behind a CDN every entry hands out a fingerprint of its own
+    return True
+
+
+def padding_state(stream: dict) -> str:
+    """xui.padding of an XHTTP inbound: "own" padding, "none", or "manual" when KERBEROS
+    must not write it (set in part, or an `extra` that wins over the fields); "" when the
+    inbound is no XHTTP."""
+    if stream.get("network") != "xhttp":
+        return ""
+    settings = stream.get("xhttpSettings")
+    settings = settings if isinstance(settings, dict) else {}
+    if "extra" in settings:
+        return "manual"
+    padding = settings.get("xPaddingBytes")
+    if (str(padding).strip() if padding is not None else "") not in DEFAULT_RANGES:
+        return "own"
+    if settings.get("xPaddingObfsMode") is True:
+        return "own"
+    if any(settings.get(key) not in (None, "", False) for key in PADDING_FIELDS[1:]):
+        return "manual"
+    return "none"
+
+
+def padding_in_links(version: str, csrf: Optional[bool] = None) -> bool:
+    """3x-ui puts the XHTTP padding into client links from v3.0 (`buildXhttpExtra`); v2
+    never did. A version `x-ui -v` did not tell: only v3 hands out a CSRF token."""
+    match = VERSION.match(version or "")
+    if match:
+        return int(match.group(1)) >= 3
+    return bool(csrf)
 
 
 def snapshot(

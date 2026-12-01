@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 import secrets
 from typing import Any, Callable, Optional, Union
 from urllib.parse import urlsplit
@@ -27,6 +28,13 @@ UPDATE_FIELDS = {
 SECRETS = {"tgBotToken": "hasTgBotToken", "twoFactorToken": "hasTwoFactorToken",
            "ldapPassword": "hasLdapPassword", "smtpPassword": "hasSmtpPassword"}  # fmt: skip
 NOT_IN_ALL = {"xrayTemplateConfig"}  # keys the settings read leaves out
+# K34: what Xray refuses on the server or in every client of the link (3x-ui's own lists).
+UTLS = {"chrome", "firefox", "safari", "ios", "android", "edge", "360", "qq", "random",
+        "randomized", "randomizednoalpn", "unsafe"}  # fmt: skip
+PADDING_PLACEMENTS = {"", "queryInHeader", "header", "cookie", "query"}
+PADDING_METHODS = {"", "repeat-x", "tokenish"}
+RANGE = re.compile(r"^(\d+)(?:-(\d+))?$")
+OBFS_FIELDS = ("xPaddingKey", "xPaddingHeader", "xPaddingPlacement", "xPaddingMethod")
 
 
 class FakeXui:
@@ -70,6 +78,34 @@ class FakeXui:
     def stream(self, ident: int) -> dict:
         value = self.inbound(ident)["streamSettings"]
         return json.loads(value) if isinstance(value, str) else value
+
+    def link(self, ident: int) -> dict:
+        """What a client link of this inbound carries of the fingerprint and the XHTTP
+        padding, as 3x-ui builds it (K34): `fp` from the Reality block when not empty, from
+        the TLS block always; the padding in `extra` from v3.0 (`buildXhttpExtra`)."""
+        stream = self.stream(ident)
+        result: dict = {"fp": None, "extra": {}}
+        security = stream.get("security")
+        block = {"reality": "realitySettings", "tls": "tlsSettings"}.get(str(security))
+        settings = (stream.get(block) or {}).get("settings") if block else None
+        if isinstance(settings, dict) and "fingerprint" in settings:
+            fp = settings["fingerprint"]
+            result["fp"] = fp if security == "tls" or fp else None
+        xhttp = stream.get("xhttpSettings") if stream.get("network") == "xhttp" else None
+        if not isinstance(xhttp, dict) or self.release < (3, 0):
+            return result
+        if "extra" in xhttp:  # v3.12 reads only what `extra` holds, and host, path, mode
+            inner = xhttp["extra"] if isinstance(xhttp["extra"], dict) else {}
+            xhttp = {**inner, **{k: xhttp[k] for k in ("host", "path", "mode") if k in xhttp}}
+        extra = result["extra"]
+        if isinstance(xhttp.get("xPaddingBytes"), str) and xhttp["xPaddingBytes"]:
+            extra["xPaddingBytes"] = xhttp["xPaddingBytes"]
+        if xhttp.get("xPaddingObfsMode") is True:
+            extra["xPaddingObfsMode"] = True
+            for field in OBFS_FIELDS:
+                if isinstance(xhttp.get(field), str) and xhttp[field]:
+                    extra[field] = xhttp[field]
+        return result
 
     # -- the HTTP side -------------------------------------------------------
     def __call__(self, method: str, url: str, headers: dict, body: Optional[bytes],
@@ -199,6 +235,7 @@ class FakeXui:
                 raise ContractError(f"{key} must be an object")
         if json.loads(data["settings"]) != _object(current["settings"]):
             raise ContractError("clients changed: KERBEROS must send them back as read")
+        check_stream(json.loads(data["streamSettings"]))
         stored = copy.deepcopy(data)
         if self.version >= 3:
             for key in ("settings", "streamSettings", "sniffing"):
@@ -223,6 +260,33 @@ class FakeXui:
     @staticmethod
     def _fail(msg: str) -> tuple[int, bytes]:
         return 200, json.dumps({"success": False, "msg": msg, "obj": None}).encode()
+
+
+def check_stream(stream: dict) -> None:
+    """Values Xray refuses: an unknown uTLS name fails every client that imports the link,
+    a padding field of the wrong type or value fails the inbound (K34)."""
+    for block in ("realitySettings", "tlsSettings"):
+        settings = (stream.get(block) or {}).get("settings") if isinstance(
+            stream.get(block), dict) else None  # fmt: skip
+        fp = settings.get("fingerprint") if isinstance(settings, dict) else None
+        if fp not in (None, "") and str(fp).lower() not in UTLS:
+            raise ContractError(f"{block}: {fp!r} is not a uTLS fingerprint")
+    xhttp = stream.get("xhttpSettings")
+    if not isinstance(xhttp, dict):
+        return
+    padding = xhttp.get("xPaddingBytes")
+    if isinstance(padding, str) and padding:
+        match = RANGE.match(padding)
+        if not match or int(match.group(2) or match.group(1)) < int(match.group(1)):
+            raise ContractError(f"xPaddingBytes {padding!r} is no range")
+    elif padding not in (None, "") and (isinstance(padding, bool) or not isinstance(padding, int)):
+        raise ContractError(f"xPaddingBytes {padding!r} is no range")
+    if "xPaddingObfsMode" in xhttp and not isinstance(xhttp["xPaddingObfsMode"], bool):
+        raise ContractError("xPaddingObfsMode must be a boolean")
+    if xhttp.get("xPaddingPlacement", "") not in PADDING_PLACEMENTS:
+        raise ContractError(f"xPaddingPlacement {xhttp['xPaddingPlacement']!r}")
+    if xhttp.get("xPaddingMethod", "") not in PADDING_METHODS:
+        raise ContractError(f"xPaddingMethod {xhttp['xPaddingMethod']!r}")
 
 
 def _object(value: Any) -> dict:

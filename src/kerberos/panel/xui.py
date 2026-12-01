@@ -240,8 +240,10 @@ class XuiClient:
         return len(raw) if isinstance(raw, list) else 0
 
     def snapshot(self, location: Any, address: str, name: str) -> Any:
+        # K34: a version `x-ui -v` did not tell is v3 when the session has a CSRF token.
+        info = {**(location.info or {}), "csrf": self.csrf is not None}
         return xui_model.snapshot(location.version, self.inbounds(), address, name,
-                                  location.info, location.panel_domain, self.online())  # fmt: skip
+                                  info, location.panel_domain, self.online())  # fmt: skip
 
 
 def origin(url: str) -> str:
