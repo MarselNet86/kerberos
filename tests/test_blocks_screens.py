@@ -12,7 +12,7 @@ from kerberos.demo.fleet import build_nodes
 from kerberos.flow import EXIT_OK
 
 TO_PLAN = login_keys() + ["enter"] + S4_KEYS + ["enter", "enter"]  # S3, S4, admin key
-TO_PLAN += ["enter", "enter", "enter"]  # S4 summary, whois, S6 → S7
+TO_PLAN += ["enter", "enter", "esc"]  # S4 summary, whois, start → S7 (K32)
 OUT = ["esc", "q", "enter"]  # S7 → S6 → quit
 APPLY = ["enter", "enter"]  # S7 → consent → accept
 

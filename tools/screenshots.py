@@ -39,11 +39,13 @@ def typed(text: str) -> list[str]:
 
 # S2 the admin's login and password, KERBEROS makes its token (K30; the demo panel takes
 # any); S3 all nodes; S4: kz-1 skipped, one table of host keys, python3 for de-1, «Мои
-# ключи», the summary; whois allowed; S6 → S7. The keys of S7 come from the plan itself
-# (plan_keys).
-TO_PLAN = typed("admin") + ["tab"] + typed("demo-password") + ["enter"]
-TO_PLAN += ["enter"] + ["esc", "enter", "enter"] + ["enter", "enter"]
-TO_PLAN += ["enter", "enter", "enter"]
+# ключи», the summary; whois allowed; the start screen (K32), Esc to the detailed plan S7.
+# The keys of S7 come from the plan itself (plan_keys).
+LOGIN = typed("admin") + ["tab"] + typed("demo-password") + ["enter"]
+TO_PLAN = LOGIN + ["enter"] + ["esc", "enter", "enter"] + ["enter", "enter"]
+TO_PLAN += ["enter", "enter", "esc"]
+# «Проверка» to its red report S6: no question of the administrator key there.
+TO_S6 = LOGIN + ["enter"] + ["esc", "enter", "enter"] + ["enter", "enter"]
 APPLY = ["enter", "enter", "enter"]  # S7 → consent → accept → S9 Enter
 
 
@@ -91,7 +93,8 @@ class ShotTerminal(FakeTerminal):
 
     @staticmethod
     def title(screen: str) -> str:
-        key = {"plan": "plan.title", "s6": "s6.title", "s8": "s8.title", "s9": "done.title"}
+        key = {"plan": "plan.title", "s6": "s6.title", "s8": "s8.title", "s9": "done.title",
+               "start": "start.title"}  # fmt: skip
         return f"/// kerberos  {t(key[screen])}"
 
     def screens(self, screen: str) -> list[str]:
@@ -128,11 +131,15 @@ def shoot(out: Path) -> int:
     app.run(None)
     shots = {"s1.svg": term.shots[0][1]}
 
+    app, term = app_for(TO_S6 + ["enter", "q", "enter"], 40)
+    app.run("check")
+    shots["s6.svg"] = term.screens("s6")[0]
+
     app, term = app_for(TO_PLAN + APPLY, 40)
     app.run("fix")
     board = term.screens("s8")
     shots.update({
-        "s6.svg": term.screens("s6")[0],
+        "start.svg": term.screens("start")[0],
         "s7.svg": term.screens("plan")[-1],
         "s8.svg": board[len(board) // 2],
         "s9.svg": term.screens("s9")[0],

@@ -14,16 +14,16 @@ from kerberos.fixes.profile import remaining
 from kerberos.flow import EXIT_OK
 
 TO_PLAN = login_keys() + ["enter"] + S4_KEYS + ["enter", "enter"]  # S3, S4, admin key
-TO_PLAN += ["enter", "enter", "enter"]  # S4 summary, whois, S6 → S7
+TO_PLAN += ["enter", "enter", "esc"]  # S4 summary, whois, start → S7 (K32)
 APPLY = ["enter", "enter", "enter"]
 ROLLBACK = ["enter", "enter", "enter", "x"]  # the panel: the token saved by the fix run
 NL1, NL2 = "nl-1", "nl-2"  # rows of the block «Свой домен» of S7 (K23)
 
 
-def run_fix(extra, panel=None, nodes=None, state=None):
+def run_fix(extra, panel=None, nodes=None, state=None, to_plan=TO_PLAN):
     panel = panel or build_panel()
     nodes = nodes or {n.name: n for n in build_nodes()}
-    app, term = make_app(TO_PLAN + list(extra), panel=panel, nodes=list(nodes.values()),
+    app, term = make_app(to_plan + list(extra), panel=panel, nodes=list(nodes.values()),
                          height=46, state=state)  # fmt: skip
     return app, term, app.run("fix"), panel, nodes
 
@@ -92,7 +92,10 @@ def test_templates_are_made_once_and_hand_edits_are_asked_about():
     for host in panel.hosts:  # the findings come back so the template is needed again
         host["xrayJsonTemplateUuid"] = templates_by_name(panel)["Default"]["uuid"]
     keys = ["esc", "esc"]  # leave the diff, keep the hand edits
-    app2, term2, code, _p, _n = run_fix(APPLY[:2] + keys + APPLY[2:], panel=panel, nodes=nodes)
+    # The nodes have python3 now: S4 asks one question less on the second run.
+    again = TO_PLAN[:-2] + TO_PLAN[-1:]
+    app2, term2, code, _p, _n = run_fix(APPLY[:2] + keys + APPLY[2:], panel=panel, nodes=nodes,
+                                        to_plan=again)  # fmt: skip
     assert len(panel.templates) == count
     assert seen(term2, t("tpl.diff.question"))
     assert tpl["templateJson"]["log"] == {"loglevel": "debug"}

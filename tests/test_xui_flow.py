@@ -18,7 +18,7 @@ from kerberos.panel.xui_fake import FakeXui, raw_inbound
 CHOOSE = ["down", "enter"]  # S2: 3x-ui is the second panel of the demo server
 LOGIN = typed("admin") + ["enter"] + typed("pw") + ["enter"]
 TO_REPORT = CHOOSE + LOGIN + ["enter"]  # S4 summary: S2 does not stop (K25), S3 is skipped
-TO_PLAN = TO_REPORT + ["enter"]
+TO_PLAN = TO_REPORT + ["esc"]  # K32: the start screen, Esc to S7
 # «Проверка»: S4 first says what it installs on this server.
 CHECK_REPORT = CHOOSE + LOGIN + ["enter", "enter"]
 # S7 rows of the demo server (K23), groups folded: the access to the server, the new SSH

@@ -232,9 +232,10 @@ class App:
 
         steps = [panel.step, nodes.step, access.step, check.step_collect, check.step_report]
         if session.mode == "fix":
-            from kerberos.screens import fix
+            from kerberos.screens import fix, start
 
-            steps += [fix.step_plan, fix.step_apply, fix.step_done]
+            # K32: the start screen of one button; Esc there opens the plan S7.
+            steps += [start.step_start, fix.step_apply, fix.step_done]
         return steps
 
     def run_mode(self, mode: str) -> Optional[int]:

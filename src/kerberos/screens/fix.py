@@ -807,22 +807,26 @@ def group_details(app: App, session: Session, items: list[PlanItem],
     return Clamp(Group(*lines), DETAILS_LINES, pad=True)
 
 
-def step_plan(app: App, session: Session) -> Any:
-    data = session.data["input"]
+def ensure_plan(app: App, session: Session) -> list[PlanItem]:
+    """The plan of this run, built once: the start screen and S7 share it (K32)."""
     if "plan" not in session.data:
         records = app.env.state.nodes()
         panel_ips = {uuid: r.panel_ip for uuid, r in records.items()}
         # The demo draws the same ports and stub sites every time: snapshots stay stable.
         session.data["rng"] = random.Random(20261116) if app.env.demo else random.SystemRandom()
         session.data["plan"] = build_plan(
-            session.data["findings"], data, session.data.get("admin"), panel_ips,
-            session.data["rng"],
+            session.data["findings"], session.data["input"], session.data.get("admin"),
+            panel_ips, session.data["rng"],
         )  # fmt: skip
         prefill_domains(app, session, session.data["plan"])
         # Old names leave by the timer unless the person turns it off (K25); 3x-ui
         # gives KERBEROS no token for a timer (§7.6).
         session.data.setdefault("auto_finalize", session.snapshot.kind != "3x-ui")
-    items: list[PlanItem] = session.data["plan"]
+    return session.data["plan"]
+
+
+def step_plan(app: App, session: Session) -> Any:
+    items: list[PlanItem] = ensure_plan(app, session)
     if not items:
         app.notice("info", t("plan.empty"), t("plan.title"))
         return NEXT
@@ -1123,8 +1127,22 @@ def step_apply(app: App, session: Session) -> Any:
     board = ProgressBoard([app.mask(n) for n in names], [t(f"step.{s}") for s in STEP_KEYS])
     board.node_title, board.fix_title = t("board.node"), t("board.fix")
     board.legend = t("board.legend")
+    one_button = bool(session.data.get("one_button"))
+    if one_button:
+        from kerberos.screens.start import TaskProgress
+
+        # K32: the tasks of the start screen with their times instead of the board.
+        progress = TaskProgress(app, session, items)
+        session.data["progress"] = progress
+
+    keys = (("Ctrl+C", t("keys.interrupt")),)
 
     def on_event(step: str, item: PlanItem, state: str, note: str) -> None:
+        if one_button:
+            progress.event(item, state, note)
+            # A task can take minutes (a certificate, packages): the list moves on each step.
+            app.draw(t("s8.title"), progress, keys)
+            return
         name = app.mask(node_name(session, item.target, item.params))
         if step == "backup" and state == "running":
             board.start(name, fix_label(app, item))
@@ -1150,7 +1168,13 @@ def step_apply(app: App, session: Session) -> Any:
     def tick() -> Optional[str]:
         if engine.done:
             return NEXT
+        item = engine.current
+        if one_button and item is not None:
+            progress.begin(item)
+            app.draw(t("s8.title"), progress, keys)
         engine.step()
+        if one_button:
+            progress.finish(item)
         return None
 
     def interrupt() -> Optional[str]:
@@ -1161,10 +1185,10 @@ def step_apply(app: App, session: Session) -> Any:
             engine.cancel()
         return None
 
-    keys = (("Ctrl+C", t("keys.interrupt")),)
     try:
-        app.interact(t("s8.title"), board, keys, lambda _key: None, timeout=0, tick=tick,
-                     interrupt=interrupt, typing=True)  # fmt: skip
+        app.interact(t("s8.title"), progress if one_button else board, keys,
+                     lambda _key: None, timeout=0, tick=tick, interrupt=interrupt,
+                     typing=True)  # fmt: skip
     finally:
         app.busy = False
     finish_run(app, session, engine)
@@ -1492,6 +1516,10 @@ S9_COMPACT_BELOW = COMPACT_BELOW + 8
 
 
 def step_done(app: App, session: Session) -> Any:
+    if session.data.get("one_button"):
+        from kerberos.screens.start import step_final
+
+        return step_final(app, session)  # K32: after the start screen
     run = session.data["run"]
     engine: Engine = session.data.get("engine")
     path = str(RunStore(app.env.state, app.env.clock).path(run["runId"]) / "report.md")
