@@ -110,6 +110,7 @@ XUI_DB = "/etc/x-ui/x-ui.db"
 XUI_ENV = "/etc/default/x-ui"  # EnvironmentFile of the x-ui unit
 XUI_BIN = "/usr/local/x-ui/x-ui"
 XUI_PORT = 2053
+SUB_PORT = 2096  # the subscription's port when the settings table has no row for it
 # Keys of the 3x-ui settings table KERBEROS reads; credentials, the session
 # secret and the two-factor token are never among them.
 XUI_KEYS = (
@@ -162,15 +163,20 @@ def discover_xui(host: Host) -> Optional[PanelLocation]:
     if result.ok and match:
         version = match.group(1)
     try:
-        sub_port = int(settings.get("subPort") or 0)
+        sub_port = int(settings.get("subPort") or SUB_PORT)
     except ValueError:
-        sub_port = 0
+        sub_port = SUB_PORT
+    # 3x-ui keeps only the settings that differ from its defaults (found by the K31 lab):
+    # with no row, v3 serves the subscription and v2 does not.
+    sub_on = (settings.get("subEnable") or "").strip().lower()
+    if not sub_on:
+        sub_on = "false" if version.startswith("2.") else "true"
     info = {
         "port": port,
         "secretPath": path != "/",
         "tls": tls,
         "listen": listen,
-        "subPort": sub_port if settings.get("subEnable", "").lower() == "true" else 0,
+        "subPort": sub_port if sub_on == "true" else 0,
         "twoFactor": settings.get("twoFactorEnable", "").lower() == "true",
         # K31: with a domain of the subscription its links carry it (and IP requests get 403).
         "subDomain": (settings.get("subDomain") or "").strip().lower(),

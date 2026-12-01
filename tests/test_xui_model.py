@@ -52,6 +52,16 @@ def snapshot(*raws, info=INFO):
     return xui_model.snapshot("2.6.2", inbounds, "203.0.113.50", "vpn-1", info)
 
 
+@pytest.mark.parametrize("version, sub_port", [("3.12.0", 2096), ("2.6.7", 0)])
+def test_settings_left_at_their_default_are_not_in_the_table(version, sub_port):
+    """K31 lab: 3x-ui stores only the settings that differ from its defaults. A fresh v3
+    serves its subscription on 2096 with no row for it: that port is never «лишний»."""
+    host = FakeHost(databases={XUI_DB: {"subPath": "/yv3bsquct1ndeo46/"}})
+    host.on([XUI_BIN, "-v"], CommandResult(0, f"{version}\n"))
+    location = discover_xui(host)
+    assert location.info["subPort"] == sub_port and location.info["port"] == 2053
+
+
 def test_discovery_reads_only_named_settings():
     host = FakeHost(databases={XUI_DB: {
         "webPort": "54321", "webBasePath": "secret-path", "webCertFile": "/etc/ssl/panel.pem",
