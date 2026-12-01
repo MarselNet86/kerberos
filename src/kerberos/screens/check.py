@@ -266,6 +266,8 @@ def to_fix(app: App, session: Session) -> Any:
 
 
 def step_report(app: App, session: Session) -> Any:
+    if session.mode == "fix":
+        return NEXT  # K32: «Исправление» shows the start screen in its place
     findings = session.data["findings"]
     run = session.data["run"]
     names = {n["uuid"]: n["name"] for n in run["nodes"]}
