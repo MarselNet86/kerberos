@@ -40,6 +40,10 @@ SETTING_PREFIXES = ("panel/api/setting/", "panel/setting/")
 # From v3.2 the settings read hides the secrets behind these flags and a blank value
 # means "unchanged" on write (§7.6 «Настройки», K31); before, they came in clear.
 REDACTION_MARK = "hasTwoFactorToken"
+# K33: the panel restarts its web server and subscription 3 s after it answers
+# (PanelService.RestartPanel); KERBEROS waits that out before its next request.
+RESTART = "restartPanel"
+RESTART_WAIT = 5
 
 
 class SettingsTooOld(Exception):
@@ -232,6 +236,32 @@ class XuiClient:
         self.request("POST", f"{self.setting_prefix}update", body)
         return old
 
+    def restart_panel(self) -> None:
+        """K33: the subscription server reads its settings when it starts, so a write counts
+        after the restart the panel's own «Перезапустить панель» makes (SIGHUP to itself: the
+        web server and the subscription start again, Xray keeps running). Returns once the
+        panel answers again."""
+        if self.setting_prefix is None:
+            self.settings()  # where this panel keeps its settings, and so its restart
+        self.request("POST", f"{self.setting_prefix}{RESTART}")
+        self.clock.sleep(RESTART_WAIT)
+        self.request("GET", INBOUNDS)  # a GET waits out a refused connection (RETRY_DELAYS)
+
+    def subscription_settings(self, version: str) -> Optional[dict]:
+        """K33: the settings of the subscription KERBEROS may change, read through the API:
+        unlike the table, the read has every key of this release, defaults included, so a
+        key there means the feature is there. None: a panel known to be older than v3.2
+        (its read carries the secrets: not asked at all), or one that refused."""
+        from kerberos.fixes.xui_subscription import KEYS, may_read
+
+        if not may_read(version):
+            return None
+        try:
+            view = self.settings()
+        except (SettingsTooOld, PanelError):
+            return None
+        return {key: view[key] for key in KEYS if key in view}
+
     def online(self) -> int:
         try:
             raw = self.request("POST", ONLINES)
@@ -240,8 +270,16 @@ class XuiClient:
         return len(raw) if isinstance(raw, list) else 0
 
     def snapshot(self, location: Any, address: str, name: str) -> Any:
+        from kerberos.fixes.xui_routing import with_settings
+
+        info = dict(location.info)
+        if info.get("routing") is not None:
+            # K33: what the API reads is current (the table at S2 may be stale after a fix)
+            # and tells which settings this release has.
+            read = self.subscription_settings(location.version)
+            info["routing"] = with_settings(info["routing"], read)
         return xui_model.snapshot(location.version, self.inbounds(), address, name,
-                                  location.info, location.panel_domain, self.online())  # fmt: skip
+                                  info, location.panel_domain, self.online())  # fmt: skip
 
 
 def origin(url: str) -> str:

@@ -34,7 +34,8 @@ XUI_ONLY = {
     "xui.sub_ru_direct",
     "xui.panel_ip",
     "xui.ip_only",
-}  # §7.6, K31
+    "xui.ping_type",
+}  # §7.6, K31, K33
 # K17: findings only on nodes with renewals on :80 or the site of KERBEROS; the demo fleet has
 # neither, so its score (38 → 77, §12.4) stays. Covered in test_renewal_checks.py.
 RENEWALS = {"acme.port80", "acme.stop_hook"}

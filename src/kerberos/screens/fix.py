@@ -28,6 +28,7 @@ from kerberos.fixes.plan import (
     follow_admin_key,
     follow_xui_domain,
 )
+from kerberos.fixes.xui_subscription import follow as follow_xui_routing
 from kerberos.flow import BACK, EXIT_OK, NEXT
 from kerberos.report.areas import (
     PLAN_GROUPS,
@@ -99,6 +100,8 @@ def warning_of(item: PlanItem, kind: str = "remnawave") -> Optional[str]:
         return None  # only the domain moves: its own warning (extra_warnings)
     if item.fix_id == "xui.links_domain":
         return t("fix.xui_links.warning", domain=item.params.get("domain") or "…")
+    if item.fix_id == "xui.sub_routing" and item.params.get("own"):
+        return t("fix.xui_routing.warning.own")  # K33: their own profile goes
     return None
 
 
@@ -849,6 +852,7 @@ def step_plan(app: App, session: Session) -> Any:
     def body(_w: int, _height: int) -> RenderableType:
         follow_admin_key(items)
         follow_xui_domain(items)
+        follow_xui_routing(items)
         layout()
         tail: list[RenderableType] = []
         row = current()
@@ -1015,6 +1019,7 @@ def step_plan(app: App, session: Session) -> Any:
             if app.interact(t("plan.title"), body, keys, handle, timeout=1, tick=tick) == BACK:
                 return BACK
             follow_admin_key(items)
+            follow_xui_routing(items)
             if consent(app, session, items):
                 return NEXT
     finally:

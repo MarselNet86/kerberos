@@ -26,6 +26,8 @@ PANEL_ITEMS = {
     "xhttp.padding",
     "xhttp.uplink_get",
     "xui.links_domain",
+    "xui.sub_routing",
+    "xui.ping_type",
 }
 PING_TYPE = "proxy-head"
 
@@ -148,6 +150,8 @@ class PanelFixes:
             "xhttp.padding": self.padding,
             "xhttp.uplink_get": self.uplink,
             "xui.links_domain": self.links_domain,
+            "xui.sub_routing": self.xui_subscription,
+            "xui.ping_type": self.xui_subscription,
         }[item.fix_id]
         self.engine.event("backup", item, "running")
         self.current = None
@@ -256,6 +260,18 @@ class PanelFixes:
         targets = self.guarded(change, lambda: xui_links.on_ip(self.client,
                                                                self.session.snapshot))  # fmt: skip
         xui_links.write(self.client, change, targets, domain, self.engine.save)
+        return change
+
+    def xui_subscription(self, item: Any) -> Change:
+        """K33: the routing or the ping type in the subscription settings of 3x-ui (§7.6)."""
+        from kerberos.fixes import xui_subscription
+
+        change = self.change(item.fix_id, item.target, {})
+        name = f"xui-subscription-{change['changeId'][:8]}"
+        refusal = xui_subscription.write(self.client, change, self.engine.save,
+                                         lambda old: self.snapshot(change, name, old))  # fmt: skip
+        if refusal:
+            raise Refused(refusal)
         return change
 
     def reserve(self, item: Any) -> Change:
@@ -414,6 +430,10 @@ class PanelFixes:
                 from kerberos.fixes import xui_links
 
                 return xui_links.matches(self.client, change)
+            if item.fix_id in ("xui.sub_routing", "xui.ping_type"):
+                from kerberos.fixes import xui_subscription
+
+                return xui_subscription.matches(self.client, change)
             if item.fix_id == "sub.ping_type":
                 headers = self.client.sub_settings().headers
                 return any(k.lower() == "ping-type" for k in headers)

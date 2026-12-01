@@ -119,8 +119,10 @@ def start_body(app: App, session: Session, items: list[PlanItem], state: dict) -
     numbers = counts(findings, names)
     follow_admin_key(items)
     from kerberos.fixes.plan import follow_xui_domain
+    from kerberos.fixes.xui_subscription import follow as follow_xui_routing
 
     follow_xui_domain(items)
+    follow_xui_routing(items)
     tasks = tasks_of(items)
     head = [Text(t("start.score", score=session.data["score"], after=projected(findings)),
                  style="bold"),
@@ -210,6 +212,7 @@ def step_start(app: App, session: Session) -> Any:
             app.screen_help = ""
         if result == "go":
             fix.follow_admin_key(items)
+            fix.follow_xui_routing(items)
             session.data["one_button"] = True
             return NEXT
         if result == "domain":

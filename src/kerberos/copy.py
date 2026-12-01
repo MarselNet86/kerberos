@@ -678,6 +678,36 @@ TEXT: dict[str, str] = {
     "plan.blocked.need_domain": "нужен свой домен сервера: сначала «Свой домен»",
     "error.need_domain": "у сервера нет своего домена",
     "error.xui_settings_old": "3x-ui до v3.2 отдаёт свои секреты вместе с настройками",
+    # K33: the subscription of 3x-ui written by KERBEROS
+    "check.xui.ping_type.title": "Клиенты Happ меряют задержку прямым пингом до IP сервера",
+    "check.xui.ping_type.threat": (
+        "Прямые ICMP и TCP на IP сервера выделяются на фоне обычного трафика"
+    ),
+    "check.xui.ping_type.how": "KERBEROS включает в подписке заголовки Happ и пинг через туннель",
+    "check.xui.ping_type.manual": (
+        "в 3x-ui «Настройки → Подписка → Happ» включите автоопределение заголовков Happ и "
+        "выберите пинг «Через прокси (задержка HEAD)»"
+    ),
+    "check.xui.ping_type.short": "пинг Happ напрямую до IP",
+    "fix.xui.sub_routing.label": "Маршрутизация подписки: российские сайты напрямую",
+    "fix.xui.sub_routing.short": "российские сайты напрямую",
+    "fix.xui.ping_type.label": "Пинг Happ через туннель (Ping-Type proxy-head)",
+    "fix.xui.ping_type.short": "пинг Happ через туннель",
+    "fix.xui_routing.warning.own": (
+        "Ваш профиль маршрутизации в подписке 3x-ui заменится профилем KERBEROS: российские "
+        "сайты напрямую, остальное через сервер, MAX заблокирован. Ваш профиль сохранится в "
+        "бэкапе, откат вернёт его."
+    ),
+    "plan.blocked.xui_routing_off": (
+        "нужна маршрутизация подписки: без неё Happ выключил бы маршрутизацию на телефонах"
+    ),
+    "error.xui_routing_off": (
+        "маршрутизация подписки выключена: без неё Happ выключил бы маршрутизацию на телефонах"
+    ),
+    "error.xui_ping_on": (
+        "в 3x-ui включены заголовки Happ: без маршрутизации Happ выключит её на телефонах; "
+        "сначала откатите пинг через туннель"
+    ),
     "check.xui.panel_tls.title": "Панель 3x-ui открыта без TLS",
     "check.xui.panel_tls.threat": "Логин и пароль к панели идут по сети открытым текстом",
     "check.xui.panel_tls.how": (
@@ -765,6 +795,9 @@ TEXT: dict[str, str] = {
         "а сами работают медленнее"
     ),
     "check.xui.sub_ru_direct.how": (
+        "KERBEROS включает маршрутизацию подписки: российские сайты напрямую, MAX заблокирован"
+    ),
+    "check.xui.sub_ru_direct.manual": (
         "в 3x-ui v3: «Настройки → Подписка» включите маршрутизацию и вставьте строку "
         "happ://routing из подробностей; в 3x-ui v2 маршрутизации подписки нет: "
         "обновите панель"
