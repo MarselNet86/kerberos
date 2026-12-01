@@ -101,6 +101,14 @@
     {
       "tag": "BLOCK",
       "protocol": "blackhole"
+    },
+    {
+      "tag": "ru",
+      "protocol": "freedom"
+    },
+    {
+      "tag": "ipcheck",
+      "protocol": "freedom"
     }
   ],
   "routing": {
@@ -118,6 +126,62 @@
           "bittorrent"
         ],
         "outboundTag": "BLOCK"
+      },
+      {
+        "type": "field",
+        "domain": [
+          "domain:ipify.org",
+          "domain:ipinfo.io",
+          "domain:ip-api.com",
+          "domain:ipapi.co",
+          "domain:ipapi.is",
+          "domain:ifconfig.me",
+          "domain:ifconfig.co",
+          "domain:ifconfig.io",
+          "domain:icanhazip.com",
+          "domain:ident.me",
+          "domain:ip.sb",
+          "domain:myip.com",
+          "domain:ipwho.is",
+          "domain:ipecho.net",
+          "domain:checkip.amazonaws.com",
+          "domain:ipgeolocation.io",
+          "domain:db-ip.com",
+          "domain:ip2location.io",
+          "domain:iplocation.net",
+          "domain:wtfismyip.com",
+          "domain:whoer.net",
+          "domain:2ip.ru",
+          "domain:2ip.io",
+          "domain:2ip.me",
+          "domain:myip.ru",
+          "domain:ip.mail.ru"
+        ],
+        "outboundTag": "ipcheck"
+      },
+      {
+        "type": "field",
+        "domain": [
+          "domain:ru",
+          "domain:su",
+          "domain:xn--p1ai",
+          "domain:vk.com",
+          "domain:vk.me",
+          "domain:userapi.com",
+          "domain:vkuser.net",
+          "domain:mycdn.me",
+          "domain:yandex.net",
+          "domain:yandex.com",
+          "domain:yastatic.net"
+        ],
+        "outboundTag": "ru"
+      },
+      {
+        "ip": [
+          "geoip:ru"
+        ],
+        "type": "field",
+        "outboundTag": "ru"
       }
     ]
   }

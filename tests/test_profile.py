@@ -199,3 +199,32 @@ def test_hysteria_host_and_read_back_check():
     assert fields["inbound"]["configProfileInboundUuid"] == "hy" and fields["port"] == 443
     stored = schema.host({**fields, "uuid": "new", "sni": "wrong"}, "tags")
     assert mismatches(fields, stored) == ["sni"]
+
+
+# -- K35: ru and ipcheck from the owner's live fleet --------------------------------
+def test_built_profile_counts_russian_sites_and_ip_checks_apart():
+    built = build_profile({"inbounds": []}, "nl-1", DOMAIN, random.Random(1))
+    tags = [o["tag"] for o in built["outbounds"]]
+    assert tags[:2] == ["DIRECT", "BLOCK"] and {"ru", "ipcheck"} <= set(tags)
+    assert all(o["protocol"] == "freedom" for o in built["outbounds"]
+               if o["tag"] in ("ru", "ipcheck"))  # fmt: skip
+    order = [r["outboundTag"] for r in built["routing"]["rules"]]
+    assert order == ["BLOCK", "BLOCK", "ipcheck", "ru", "ru"], "blocks first, as on the fleet"
+    ip_checks = next(r for r in built["routing"]["rules"] if r["outboundTag"] == "ipcheck")
+    assert "domain:ipify.org" in ip_checks["domain"] and "domain:2ip.ru" in ip_checks["domain"]
+    assert {"ip": ["geoip:ru"], "type": "field", "outboundTag": "ru"} in built["routing"]["rules"]
+
+
+def test_a_profile_without_ru_and_ipcheck_is_no_finding():
+    """A profile KERBEROS built before K35 is not rebuilt for two counting outbounds."""
+    from kerberos.checks.rules import profile_differences
+
+    built = build_profile({"inbounds": []}, "nl-1", DOMAIN, random.Random(1))
+    assert profile_differences(built) == []
+    old = dict(built, outbounds=[o for o in built["outbounds"] if o["tag"] in ("DIRECT", "BLOCK")])
+    old["routing"] = {
+        "rules": [r for r in built["routing"]["rules"] if r["outboundTag"] == "BLOCK"]
+    }
+    assert profile_differences(old) == []
+    broken = dict(old, outbounds=[o for o in old["outbounds"] if o["tag"] != "BLOCK"])
+    assert "outbounds" in profile_differences(broken)

@@ -235,6 +235,9 @@ def foreign_masquerade(data: CheckInput) -> list[Finding]:
     return result
 
 
+PROTECTED_OUTBOUNDS = ("DIRECT", "BLOCK")
+
+
 def profile_differences(config: dict) -> list[str]:
     """Protected parts of a node profile that differ from templates/profile.json."""
     tpl = templates.load(templates.PROFILE)
@@ -243,10 +246,14 @@ def profile_differences(config: dict) -> list[str]:
         diffs.append("dns")
     outbounds = {(o.get("tag"), o.get("protocol")) for o in config.get("outbounds") or []
                  if isinstance(o, dict)}  # fmt: skip
-    if not {(o["tag"], o["protocol"]) for o in tpl["outbounds"]} <= outbounds:
+    # K35: the outbounds `ru` and `ipcheck` (tags for counting, both go out directly) come
+    # with a profile KERBEROS builds; a profile without them is no hole and is not rebuilt.
+    protected = [o for o in tpl["outbounds"] if o["tag"] in PROTECTED_OUTBOUNDS]
+    if not {(o["tag"], o["protocol"]) for o in protected} <= outbounds:
         diffs.append("outbounds")
     rules = (config.get("routing") or {}).get("rules") or []
-    if not all(rule in rules for rule in tpl["routing"]["rules"]):
+    if not all(rule in rules for rule in tpl["routing"]["rules"]
+               if rule.get("outboundTag") in PROTECTED_OUTBOUNDS):  # fmt: skip
         diffs.append("routing")
     inbounds = [i for i in config.get("inbounds") or [] if isinstance(i, dict)]
     reality = [i for i in inbounds if stream(i).get("security") == "reality"]
