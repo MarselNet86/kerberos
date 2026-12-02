@@ -16,6 +16,12 @@ more often: 3x-ui's own help, `weightsHelp`). Before v3.8 the panel keeps no wei
 
 The emails of the clients are the users' own: they live in a snapshot file (0600), never in
 run.json.
+
+A reserve that is not a node yet is added as one (K37, part 3): the address of its panel and
+an API token of it (scope node-sync, v3.7+), typed in the window, go to `nodes/add`; the
+panel probes the node and adopts its inbounds a few seconds later. The token passes in that
+call only. A rollback leaves the node in the panel: 3x-ui deletes a node only once it has no
+inbounds left there, and taking them out of the panel would take them off the reserve too.
 """
 
 from __future__ import annotations
@@ -34,6 +40,8 @@ STRATEGY = "leastLoad"
 RESERVE_WEIGHT = 100.0  # the main weighs 1 (no entry): picked first while its probe passes
 HAPP_REGEX = r"(?i)\bhapp\b"  # the matcher 3x-ui itself uses for Happ (internal/sub/happ.go)
 HAPP_AGENT = "Happ/3.0.0"
+NODE_NAME = "kerberos-reserve"
+ADOPT_TRIES, ADOPT_WAIT = 12, 5  # the panel adopts a new node's inbounds at its next sync
 SETTING_KEYS = ("subJsonEnable", "subJsonAutoDetect", "subJsonUserAgentRegex",
                 "subJsonObservatory", "subJsonRules", "subJsonRoutingRules")  # fmt: skip
 
@@ -91,6 +99,7 @@ def summary(inbounds: list[dict], node_inbounds: list[dict], nodes: list[dict],
         "supported": balancers is not None,  # v3.7+
         "writable": writable and balancers is not None,
         "mains": [i["id"] for i in main],
+        "nodes": [n["name"] for n in nodes],
         "candidates": candidates(main, node_inbounds, nodes),
         "done": has_reserve(
             balancers, [i["id"] for i in main], [i["id"] for i in node_inbounds]
@@ -144,13 +153,69 @@ def balancer_fields(main_ids: list[int], reserve: int) -> dict:
             "enabled": "true"}  # fmt: skip
 
 
+def node_name(taken: list[str]) -> str:
+    name, n = NODE_NAME, 2
+    while name in taken:
+        name, n = f"{NODE_NAME}-{n}", n + 1
+    return name
+
+
+def parse_panel_url(text: str) -> Optional[dict]:
+    """The address of a 3x-ui panel as its owner opens it in a browser: scheme, host, port
+    (else the scheme's own) and base path. None: not one."""
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(text.strip())
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        return None
+    try:
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+    except ValueError:
+        return None
+    base = "/" + parts.path.strip("/") + "/" if parts.path.strip("/") else "/"
+    return {"scheme": parts.scheme, "address": parts.hostname, "port": port, "basePath": base}
+
+
+def add_node(client: Any, change: dict, save: Callable[[], None], token: str) -> Optional[str]:
+    """The reserve server becomes a node of this panel; then its inbound of the main's kind
+    is the reserve. None: it is; else why not (the node stays, see the module note)."""
+    params, details = change["params"], change["details"]
+    new = params["newNode"]
+    details["nodeAdded"] = {k: new[k] for k in ("name", "scheme", "address", "port")}
+    save()
+    view = client.add_node({"name": new["name"], "scheme": new["scheme"],
+                            "address": new["address"], "port": new["port"],
+                            "basePath": new["basePath"], "apiToken": token, "enable": True,
+                            "tlsVerifyMode": "verify", "inboundSyncMode": "all",
+                            "inboundTags": [], "outboundTag": ""})  # fmt: skip
+    details["node"] = view["id"]
+    save()
+    here = [i for i in client.inbounds() if i["id"] in params["mains"]]
+    for attempt in range(ADOPT_TRIES):
+        found = candidates(here, client.node_inbounds(), [view])
+        if found:
+            params.update(reserve=found[0]["id"], reserveTag=found[0]["tag"])
+            save()
+            return None
+        if attempt < ADOPT_TRIES - 1:
+            client.clock.sleep(ADOPT_WAIT)
+    return "no_reserve_inbound"
+
+
 def write(client: Any, change: dict, save: Callable[[], None],
-          keep: Callable[[str, Any], str], probe: dict) -> Optional[str]:  # fmt: skip
+          keep: Callable[[str, Any], str], probe: dict,
+          token: Optional[str] = None) -> Optional[str]:  # fmt: skip
     """Clients, settings, balancer, each journalled before it is written: a write cut short
     is undone from what the journal holds. None: written; else why nothing (more) was."""
     from kerberos.panel.xui import SettingsTooOld
 
     params = change["params"]
+    if params.get("reserve") is None:
+        if not params.get("newNode") or not token:
+            return "need_reserve"
+        refusal = add_node(client, change, save, token)
+        if refusal:
+            return refusal
     reserve, main_ids = params["reserve"], params["mains"]
     try:
         view = client.settings()

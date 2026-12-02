@@ -314,8 +314,10 @@ class PanelFixes:
         from kerberos.fixes import subscription, xui_reserve
 
         params = {key: item.params.get(key) for key in ("mains", "reserve", "reserveNode",
-                                                         "reserveTag")}  # fmt: skip
-        if params["reserve"] is None:
+                                                         "reserveTag", "newNode")}  # fmt: skip
+        # The API token of a reserve to add as a node lives in memory only (K37).
+        token = self.session.data.get("secrets", {}).get("xui.reserve")
+        if params["reserve"] is None and not (params["newNode"] and token):
             raise Refused("need_reserve")
         change = self.change("xui.reserve", item.target, params)
         name = f"xui-reserve-{change['changeId'][:8]}"
@@ -326,7 +328,7 @@ class PanelFixes:
                                  f"{name}-{part}", value)  # fmt: skip
 
         refusal = xui_reserve.write(self.client, change, self.engine.save, keep,
-                                    subscription.new_probe(rng))  # fmt: skip
+                                    subscription.new_probe(rng), token)  # fmt: skip
         if refusal:
             raise Refused(refusal)
         return change

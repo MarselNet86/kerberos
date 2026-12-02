@@ -128,6 +128,10 @@ class FakeXui:
         # K37: the other servers of this panel and its subscription balancers
         self.nodes: list[dict] = []
         self.balancers: list[dict] = []
+        # Other 3x-ui servers this panel can reach, by "scheme://address:port/basePath/":
+        # their API tokens and inbounds, adopted when one is added as a node.
+        self.remotes: dict = {}
+        self.adopt_after = 0  # reads of the inbounds before a new node's inbounds show up
 
     # -- test helpers ------------------------------------------------------
     def fail(self, method: str, path: str, kind: Union[int, str], times: int = 1) -> None:
@@ -218,6 +222,7 @@ class FakeXui:
         if not self.logged_in:
             return (401 if lower.get("x-requested-with") else 404), b""
         if method == "GET" and path == "panel/api/inbounds/list":
+            self._adopt()
             return self._ok([self._answer(i) for i in self.inbounds])
         if method == "GET" and path.startswith("panel/api/inbounds/get/"):
             found = [i for i in self.inbounds if str(i["id"]) == path.rsplit("/", 1)[1]]
@@ -276,6 +281,10 @@ class FakeXui:
                  form: bool) -> Optional[tuple[int, bytes]]:  # fmt: skip
         if method == "GET" and path == "panel/api/nodes/list" and self.release >= (3, 0):
             return self._ok(copy.deepcopy(self.nodes))
+        if method == "POST" and path == "panel/api/nodes/add" and self.release >= (3, 0):
+            if form or not isinstance(data, dict):
+                raise ContractError("a node is added with JSON, as the panel's page sends it")
+            return self._add_node(data)
         if method == "GET" and path == "panel/api/clients/list" and self.release >= (3, 1):
             return self._ok([{"email": email, "subId": record["subId"],
                               "inboundIds": record["inboundIds"], "enable": True}
@@ -301,6 +310,52 @@ class FakeXui:
             self.balancers = kept
             return self._ok("")
         return None
+
+    def _add_node(self, data: dict) -> tuple[int, bytes]:
+        """As NodeService.CreateFromRequest: name, address and port required, the token too
+        (no mTLS here), the name unique; the panel probes the node with the token first."""
+        name, address = str(data.get("name") or "").strip(), str(data.get("address") or "")
+        port, token = data.get("port"), str(data.get("apiToken") or "").strip()
+        if not name:
+            return self._fail("node name is required")
+        if not address or not isinstance(port, int) or not 0 < port < 65536:
+            return self._fail("node address and port are required")
+        if not token:
+            return self._fail("apiToken is required unless mtls is enabled")
+        if any(n["name"] == name for n in self.nodes):
+            return self._fail("UNIQUE constraint failed: nodes.name")
+        scheme = data.get("scheme") if data.get("scheme") in ("http", "https") else "https"
+        base = str(data.get("basePath") or "/")
+        base = ("/" + base.strip("/") + "/") if base.strip("/") else "/"
+        remote = self.remotes.get(f"{scheme}://{address}:{port}{base}")
+        if remote is None:
+            return self._fail("node probe failed: connection refused")
+        if token not in remote["tokens"]:
+            return self._fail("node probe failed: unauthorized")
+        node = {"id": max([n["id"] for n in self.nodes] + [0]) + 1, "name": name,
+                "address": address, "status": "online", "enable": True}  # fmt: skip
+        self.nodes.append(node)
+        self._pending = [(node, copy.deepcopy(remote["inbounds"]), self.adopt_after)]
+        return self._ok(copy.deepcopy(node))
+
+    def _adopt(self) -> None:
+        """The traffic sync adopts the inbounds of a new node: nodeId set, the tag with
+        `n<id>-` when it is taken already, no clients of the master on them yet."""
+        pending = getattr(self, "_pending", [])
+        if not pending:
+            return
+        node, inbounds, wait = pending[0]
+        if wait > 0:
+            self._pending = [(node, inbounds, wait - 1)]
+            return
+        self._pending = []
+        for raw in inbounds:
+            item = copy.deepcopy(raw)
+            item["id"] = max(i["id"] for i in self.inbounds) + 1 if self.inbounds else 1
+            item["nodeId"] = node["id"]
+            if any(i["tag"] == item["tag"] for i in self.inbounds):
+                item["tag"] = f"n{node['id']}-{item['tag']}"
+            self.inbounds.append(item)
 
     def _bulk(self, attach: bool, data: dict) -> tuple[int, bytes]:
         emails, ids = data.get("emails") or [], data.get("inboundIds") or []

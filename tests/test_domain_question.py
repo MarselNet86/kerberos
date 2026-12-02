@@ -27,7 +27,7 @@ def nodes_asked(term):
 
 
 def test_the_domain_typed_at_the_question_runs_own_domain_at_once():
-    app, term = xui_fix(TO_ASK + list(XUI_DOMAIN) + ["enter"] + GO + PANEL + OUT)
+    app, term = xui_fix(TO_ASK + list(XUI_DOMAIN) + ["enter", "esc"] + GO + PANEL + OUT)
     assert app.run("fix") == EXIT_OK
     question = flat(asked(term)[0])
     assert t("start.domain.ask")[:40] in question, "it says what the domain is for"
@@ -37,7 +37,7 @@ def test_the_domain_typed_at_the_question_runs_own_domain_at_once():
 
 
 def test_esc_skips_it_and_it_is_not_asked_again():
-    keys = TO_ASK + ["esc", "esc", "esc"] + LEAVE  # no domain, start → S7 → start, quit
+    keys = TO_ASK + ["esc", "esc", "esc", "esc"] + LEAVE  # no domain, reserve; S7 and back
     app, term = xui_fix(keys)
     app.run("fix")
     question = [i for i, f in enumerate(term.frames) if t("start.domain.skip") in f]
@@ -49,7 +49,7 @@ def test_esc_skips_it_and_it_is_not_asked_again():
 
 
 def test_d_asks_again_with_its_own_keys():
-    keys = TO_ASK + ["esc", "d"] + list(XUI_DOMAIN) + ["enter"] + LEAVE
+    keys = TO_ASK + ["esc", "esc", "d"] + list(XUI_DOMAIN) + ["enter"] + LEAVE  # no reserve
     app, term = xui_fix(keys)
     app.run("fix")
     later = [f for f in term.frames if t("plan.domain.label", node="panel") in f]

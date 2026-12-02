@@ -345,7 +345,7 @@ def test_a_failed_restart_takes_the_write_back():
 
 
 def test_a_panel_before_v3_2_still_gets_the_line_to_paste():
-    app, term = xui_fix(TO_START + GO + PANEL + ["enter"])
+    app, term = xui_fix(TO_START[:-1] + GO + PANEL + ["enter"])  # no reserve before v3.7
     app.env.xui_transport.release = (3, 1)
     assert app.run("fix") == EXIT_OK
     assert not changes_of(app, *FIXES) and app.env.xui_transport.restarts == 0
@@ -357,7 +357,7 @@ def test_a_panel_before_v3_2_still_gets_the_line_to_paste():
 
 
 def test_a_panel_without_the_happ_keys_gets_the_routing_alone():
-    app, _term = xui_fix(TO_START + GO + PANEL + ["enter"])
+    app, _term = xui_fix(TO_START[:-1] + GO + PANEL + ["enter"])  # no reserve before v3.7
     app.env.xui_transport.release = (3, 4)
     assert app.run("fix") == EXIT_OK
     assert [c["fixId"] for c in changes_of(app, *FIXES)] == ["xui.sub_routing"]

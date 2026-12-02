@@ -15,7 +15,7 @@ from kerberos.screens.fix import warning_of
 CHOOSE = ["down", "enter"]  # 3x-ui is the second panel of the demo server
 LOGIN = typed("admin") + ["enter"] + typed("pw") + ["enter"]
 TO_START = CHOOSE + LOGIN + ["enter"]  # the summary of S4; S3 is not there on 3x-ui
-TO_START += ["esc"]  # K37: the start screen asks the domain first; no domain
+TO_START += ["esc", "esc"]  # K37: the start screen asks the domain, then the reserve: none
 DOMAIN = ["d"] + list(XUI_DOMAIN) + ["enter"]
 GO = ["enter"]  # the one button
 PANEL = ["enter"]  # S8: the person logged in at the panel's new link
@@ -51,7 +51,7 @@ def test_the_start_screen_takes_the_place_of_s6_in_fix():
 
 
 def test_check_keeps_its_red_report():
-    app, term = xui_fix(TO_START[:-1] + ["enter", "enter"])  # no domain question in a check
+    app, term = xui_fix(TO_START[:-2] + ["enter", "enter"])  # no questions in a check
     assert app.run("check") == EXIT_OK
     assert titled(term, "s6.title") and not titled(term, "start.title")
 
@@ -120,9 +120,9 @@ def test_the_end_lists_the_steps_left_with_lines_to_copy():
     app, term = xui_fix(TO_START + GO + PANEL + OUT)
     app.run("fix")
     end = flat(titled(term, "done.title")[-1])
-    # K37: the demo server has no second server to stand in: adding one is the person's.
+    # K37: the reserve was skipped at its question: the next run asks it again.
     assert t("final.block.todo", n=3) in end
-    assert t("check.xui.reserve_missing.manual")[1:40] in end
+    assert t("todo.xui_reserve")[:40] in end
     assert f"A {t('todo.your_domain')} → {XUI_IP}" in end, "the record for the domain"
     assert "kerberos fix" in end, "and the command to run again"
     # K33: KERBEROS turns the routing on itself; the line to paste is left only to panels

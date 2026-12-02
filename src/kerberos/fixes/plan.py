@@ -295,7 +295,8 @@ def reserve_plan(items: dict, data: CheckInput) -> None:
         return
     info = (data.snapshot.panel_info or {}).get("reserve") or {}
     item.params = {"mains": list(info.get("mains") or []),
-                   "candidates": list(info.get("candidates") or []), "reserve": None}  # fmt: skip
+                   "candidates": list(info.get("candidates") or []), "reserve": None,
+                   "nodes": list(info.get("nodes") or [])}  # fmt: skip
     item.selected = False
 
 

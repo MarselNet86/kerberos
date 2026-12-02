@@ -355,7 +355,7 @@ def test_a_refused_write_leaves_the_template_as_it_was():
 
 
 def test_before_v3_4_kerberos_restarts_xray_itself():
-    app, _term = xui_fix(ONE_BUTTON)
+    app, _term = xui_fix(TO_START[:-1] + GO + PANEL + ["enter"])  # no reserve before v3.7
     panel = app.env.xui_transport
     panel.release = (3, 2)
     app.env.host.on([XUI_BIN, "-v"], CommandResult(0, "3.2.8\n"))
