@@ -659,6 +659,24 @@ def xui_sub_ru_direct(data: CheckInput) -> list[Finding]:
     return [finding("xui.sub_ru_direct", "panel", ok, evidence, fix_id=fix_id)]
 
 
+@check("xui.sub_ipcheck", "routing", "low", "xui.sub_routing", "fix", panels=("3x-ui",))
+def xui_sub_ipcheck(data: CheckInput) -> list[Finding]:
+    """K36: the Happ profile KERBEROS wrote before K36 sends the sites checking the IP
+    through the server: an app that asks them learns its address. Only KERBEROS's own
+    profile: the person's is theirs, as the templates of Remnawave (sub.ipcheck). A finding
+    only where it is so: scores stay as they were."""
+    from kerberos.fixes import xui_routing
+
+    routing = (data.snapshot.panel_info or {}).get("routing")
+    if not routing or not routing["happ"]:
+        return []
+    profile = xui_routing.parse_routing(routing["rules"])
+    if not xui_routing.is_kerberos(profile) or xui_routing.profile_ipcheck_direct(profile):
+        return []
+    return [finding("xui.sub_ipcheck", "panel", False, {"routing": xui_routing.routing_link()},
+                    fix_id="xui.sub_routing" if routing.get("writable") else None)]  # fmt: skip
+
+
 @check("xui.ping_type", "scanning", "medium", "xui.ping_type", "fix", panels=("3x-ui",))
 def xui_ping_type(data: CheckInput) -> list[Finding]:
     """K33: Happ measures the delay with direct pings to the server's IP. 3x-ui sends it a
@@ -998,6 +1016,38 @@ def sub_probe_interval(data: CheckInput) -> list[Finding]:
             continue
         result.append(finding("sub.probe_interval", f"template:{template.uuid}", interval >= 60,
                               {"template": template.name, "seconds": interval}))  # fmt: skip
+    return result
+
+
+def ipcheck_direct(template_json: dict) -> bool:
+    """K36: every site checking the IP is in a direct rule before the final one."""
+    from kerberos import templates
+
+    rules = (template_json.get("routing") or {}).get("rules") or []
+    before_final = rules[:-1] if rules and is_catch_all(rules[-1]) else rules
+    direct = set()
+    for rule in before_final:
+        if isinstance(rule, dict) and str(rule.get("outboundTag", "")).lower() == "direct":
+            direct.update(s for s in (rule.get("domain") or []) if isinstance(s, str))
+    return set(templates.ipcheck_sites()) <= direct
+
+
+@check("sub.ipcheck", "routing", "low", "sub.template", "fix", panels=REMNAWAVE)
+def sub_ipcheck(data: CheckInput) -> list[Finding]:
+    """K36: a template of KERBEROS the hosts use sends the sites checking the IP through
+    the node, as KERBEROS wrote it before K36: an app that asks them learns the node's
+    address. Only KERBEROS's own templates: the person's are theirs, as `profile.template`
+    does not ask for `ru` and `ipcheck` (K35). A finding only where it is so, as
+    `node.no_profile`: up-to-date templates add nothing, and scores stay as they were."""
+    from kerberos.fixes import subscription
+
+    result = []
+    for template in used_templates(data):
+        if template.name not in (subscription.RESERVE_NAME, subscription.SINGLE_NAME):
+            continue
+        if not ipcheck_direct(template.json):
+            result.append(finding("sub.ipcheck", f"template:{template.uuid}", False,
+                                  {"template": template.name}))  # fmt: skip
     return result
 
 
