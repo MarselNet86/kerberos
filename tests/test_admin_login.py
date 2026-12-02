@@ -367,7 +367,7 @@ def test_f_on_s6_asks_nothing_about_a_token_kerberos_made():
     from helpers import S4_KEYS
 
     keys = login_keys() + ["enter"] + S4_KEYS + ["enter", "enter"]  # S3, S4, summary, whois
-    keys += ["f", "enter", "esc", "q", "enter"]  # S6 f, the admin key, out of the plan
+    keys += ["f", "enter", "esc", "esc", "q", "enter"]  # S6 f, the admin key, no domain, out
     app, term = make_app(keys, height=30)
     app.run("check")
     assert not seen(term, t("panel.token.readonly"))

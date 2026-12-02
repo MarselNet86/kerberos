@@ -200,6 +200,13 @@ TEXT: dict[str, str] = {
     "start.domain.ok": "Домен {node}: {domain} ✓ DNS",
     "start.domain.wait": "Домен {node}: ждёт DNS — нужна запись {record}",
     "start.domain.none": "Домен {node}: нет — d ввести (без домена этот пункт пропущу)",
+    # K37: the start screen asks the domain itself
+    "start.domain.ask": (
+        "Свой домен вместо чужого сайта: KERBEROS выпустит сертификат на ваш домен, будет "
+        "продлевать его сам и переведёт Reality на этот домен. Снаружи сервер будет "
+        "выглядеть как обычный сайт. Нет домена — Esc, этот пункт пропущу."
+    ),
+    "start.domain.skip": "без своего домена",
     "start.domain.blocked": "Свой домен для {node} недоступен: {why}",
     "start.warnings": "⚠ Важно знать: {n} · пробел — показать",
     "start.nothing": "Без вашего ввода исправлять нечего: что сделать вам — в отчёте.",

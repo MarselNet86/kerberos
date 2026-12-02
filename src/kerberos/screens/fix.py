@@ -375,7 +375,9 @@ def choose_squads(app: App, session: Session, item: PlanItem) -> None:
             item.selected = True
 
 
-def ask_domain(app: App, session: Session, item: PlanItem) -> None:
+def ask_domain(app: App, session: Session, item: PlanItem, asked: bool = False) -> bool:
+    """The domain of «Свой домен» for one node; False: Esc. `asked`: the start screen asks
+    it by itself (K37), so the field says what the domain is for and Esc skips it."""
     node = session.snapshot.node(item.node_uuid or "")
     data = session.data["input"].node_data(item.node_uuid or "")
     ipv4 = data.ipv4 if data else None
@@ -391,14 +393,19 @@ def ask_domain(app: App, session: Session, item: PlanItem) -> None:
             return ""
         return field.handle(key)
 
-    keys = (("Enter", t("keys.next")), ("Esc", t("keys.back")))
-    value = app.interact(t("plan.title"), field, keys, handle, typing=True).strip().lower()
+    keys = (("Enter", t("keys.next")), ("Esc", t("start.domain.skip" if asked else "keys.back")))
+    body: RenderableType = field
+    title = t("plan.title")
+    if asked:
+        body, title = Group(Hanging(t("start.domain.ask")), Text(""), field), t("start.title")
+    value = app.interact(title, body, keys, handle, typing=True).strip().lower()
     if value:
         app.env.masker.register(value)
         if value != item.params.get("domain"):
             session.data.get("domain_from", {}).pop(item.node_uuid, None)
         item.params["domain"] = value
         dns_state(app, session, item)
+    return bool(value)
 
 
 def launcher() -> str:

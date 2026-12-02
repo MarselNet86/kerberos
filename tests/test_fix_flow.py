@@ -12,7 +12,7 @@ from kerberos.flow import EXIT_INTERRUPTED, EXIT_OK, EXIT_PARTIAL, EXIT_ROLLBACK
 # S2 login, S2 → S3 → S4; S4: five host keys (de-1 also installs python3), kz-1 skipped;
 # admin key: «Мои ключи» and the checklist; S4 summary; whois yes; S6 → S7.
 TO_PLAN = login_keys() + ["enter"] + S4_KEYS + ["enter", "enter"]  # S3, S4, admin key
-TO_PLAN += ["enter", "enter", "esc"]  # S4 summary, whois, start → S7 (K32)
+TO_PLAN += ["enter", "enter", "esc", "esc"]  # S4 summary, whois, no domain (K37), S7 (K32)
 APPLY = ["enter", "enter"]  # S7 → consent → accept
 # Marked by default on the demo fleet: nl-1: 7, nl-2: 3, de-1: 1, fi-1: 3 on the nodes, then
 # sub.template, sub.ping_type, xhttp.padding (fi-1) and xhttp.uplink_get («FI CDN») in the

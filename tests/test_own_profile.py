@@ -34,7 +34,7 @@ from kerberos.panel.fake import new_uuid
 from kerberos.screens.fix import plan_rows as layout
 
 TO_PLAN = login_keys() + ["enter"] + S4_KEYS + ["enter", "enter"]  # S3, S4, admin key
-TO_PLAN += ["enter", "enter", "esc"]  # S4 summary, whois, start → S7 (K32)
+TO_PLAN += ["enter", "enter", "esc", "esc"]  # S4 summary, whois, no domain (K37), S7 (K32)
 APPLY = ["enter", "enter", "enter"]  # S7 → consent → accept → S9 Enter
 ROLLBACK = ["enter", "enter", "enter"] + list("admin") + ["enter"] + list("pw") + ["enter", "x"]
 

@@ -36,7 +36,7 @@ from kerberos.panel.xui_fake import raw_inbound
 
 X_TO_REPORT = ["down", "enter"] + typed("admin") + ["enter"] + typed("pw") + ["enter"]
 X_TO_REPORT += ["enter"]  # S4 summary: S2 does not stop (K25)
-X_TO_PLAN = X_TO_REPORT + ["esc"]  # K32: start → S7
+X_TO_PLAN = X_TO_REPORT + ["esc", "esc"]  # no domain (K37), start → S7 (K32)
 X_STEAL = ["end", "d"] + list(XUI_DOMAIN) + ["enter"]  # its own domain: the last row of S7
 
 

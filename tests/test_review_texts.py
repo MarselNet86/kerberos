@@ -25,7 +25,7 @@ INTRO = ["enter"]  # «Проверка» with no new host key: what S4 installs
 ALL_NODES = S4_KEYS
 QUIT = ["q", "enter"]
 # «Исправление»: S4 with «Мои ключи» and the checklist, its summary, whois, S6 → S7.
-TO_PLAN = TO_S4 + ALL_NODES + ["enter", "enter"] + ["enter", "enter", "esc"]  # K32: start → S7
+TO_PLAN = TO_S4 + ALL_NODES + ["enter", "enter"] + ["enter", "enter", "esc", "esc"]  # no domain, S7
 APPLY = ["enter", "enter", "enter"]  # S7 → consent → accept → S9 Enter
 ROLLBACK = ["enter", "enter", "enter", "x"]  # run, changes, consent; the saved token
 CHOOSE_XUI = ["down", "enter"]  # S2: 3x-ui is the second panel of the demo server

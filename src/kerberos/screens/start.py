@@ -159,6 +159,19 @@ def start_body(app: App, session: Session, items: list[PlanItem], state: dict) -
     return Stack(*parts, flex=0, fill=False)
 
 
+def ask_missing_domains(app: App, session: Session, items: list[PlanItem]) -> None:
+    """K37: the first time the start screen opens, it asks the domain of «Свой домен» by
+    itself, node by node, where KERBEROS had nothing to put in (K25); Esc leaves this
+    node and the rest without one, and `d` asks again later."""
+    from kerberos.screens import fix
+
+    for item in items:
+        if item.fix_id != "self_steal" or item.blocked or item.params.get("domain"):
+            continue
+        if not fix.ask_domain(app, session, item, asked=True):
+            return
+
+
 def step_start(app: App, session: Session) -> Any:
     """§6 S6 in «Исправление» (K32): one button for everything marked by default."""
     from kerberos.screens import fix
@@ -201,6 +214,9 @@ def step_start(app: App, session: Session) -> Any:
                     fix.dns_state(app, session, item)
         return None
 
+    if not session.data.get("domains_asked"):
+        session.data["domains_asked"] = True
+        ask_missing_domains(app, session, items)
     keys = (("Enter", t("start.keys.go")), ("Esc", t("start.keys.detail")),
             ("d", t("start.keys.domain")), (t("keys.space"), t("start.keys.warnings")),
             ("s", t("keys.full_report")), ("?", t("keys.help")))  # fmt: skip
