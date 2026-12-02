@@ -13,7 +13,7 @@ from typing import Optional
 
 from kerberos.copy import TEXT, t
 
-AREAS = ("domain", "access", "scanners", "cdn", "subscription", "watch")
+AREAS = ("domain", "access", "scanners", "cdn", "server", "subscription", "watch")
 
 FIX_AREA = {
     # Own domain: every step of self-steal, the 3x-ui variant and the reserve pair.
@@ -50,13 +50,15 @@ FIX_AREA = {
     "xui.fingerprint": "subscription",
     "xui.sub_routing": "subscription",
     "xui.ping_type": "subscription",
+    "xui.sub_json": "subscription",
+    "xui.xray_template": "server",  # K35: the Xray template of 3x-ui
     "watch.install": "watch",
 }
 
 # Rows of the block «KERBEROS сделает сам» in S7, in this order. Own domain is not
 # among them: it has a block of its own, a row a node, where the domain is typed.
 PLAN_GROUPS = ("access", "ssh_port", "ssh_panel", "scanners", "panel_login", "cdn",
-               "subscription", "watch")  # fmt: skip
+               "server", "subscription", "watch")  # fmt: skip
 OWN_GROUP = {"ssh.port": "ssh_port", "ssh.panel_only": "ssh_panel", "panel.portal": "panel_login",
              "xui.panel_hide": "panel_login"}  # fmt: skip
 

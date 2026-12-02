@@ -20,7 +20,7 @@ import ssl
 import urllib.error
 import urllib.request
 from typing import Any, Optional
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 from kerberos import __version__
 from kerberos.clock import Clock
@@ -44,6 +44,9 @@ REDACTION_MARK = "hasTwoFactorToken"
 # (PanelService.RestartPanel); KERBEROS waits that out before its next request.
 RESTART = "restartPanel"
 RESTART_WAIT = 5
+# K35: the Xray template moved under the API in v3.3; v2.4-v3.2 keep it at panel/xray/.
+XRAY_PREFIXES = ("panel/api/xray/", "panel/xray/")
+RESTART_XRAY = "panel/api/server/restartXrayService"
 
 
 class SettingsTooOld(Exception):
@@ -91,9 +94,11 @@ class XuiClient:
         self.csrf: Optional[str] = None
         self.calls: list[tuple[str, str]] = []
         self.setting_prefix: Optional[str] = None  # where this panel keeps its settings
+        self.xray_prefix: Optional[str] = None  # and its Xray template (K35)
 
     # -- transport -----------------------------------------------------
-    def request(self, method: str, path: str, body: Optional[dict] = None) -> Any:
+    def request(self, method: str, path: str, body: Optional[dict] = None,
+                form: Optional[dict] = None) -> Any:  # fmt: skip
         headers = {
             "accept": "application/json",
             "user-agent": f"kerberos/{__version__}",
@@ -108,6 +113,10 @@ class XuiClient:
         if body is not None:
             headers["content-type"] = "application/json"
             data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        elif form is not None:
+            # K35: the Xray template is read with PostForm, as the panel's own page sends it.
+            headers["content-type"] = "application/x-www-form-urlencoded"
+            data = urlencode(form).encode("ascii")
         operation = f"{method} /{path}"
         self.calls.append((method, "/" + path))
         attempt = 0
@@ -262,6 +271,46 @@ class XuiClient:
             return None
         return {key: view[key] for key in KEYS if key in view}
 
+    def xray_template(self) -> dict:
+        """K35: the Xray template of this server and the outbound test URL (v3.0+, None
+        before). The template may hold keys of outbounds: it never goes to a log."""
+        from kerberos.fixes.xui_xray import unwrap
+
+        raw = None
+        for prefix in [self.xray_prefix] if self.xray_prefix else XRAY_PREFIXES:
+            try:
+                raw = self.request("POST", prefix)
+            except PanelError as exc:
+                if exc.status == 404 and not self.xray_prefix and prefix != XRAY_PREFIXES[-1]:
+                    continue
+                raise
+            self.xray_prefix = prefix
+            break
+        if isinstance(raw, str):
+            try:
+                raw = json.loads(raw)
+            except ValueError:
+                raw = None
+        template = unwrap(raw.get("xraySetting")) if isinstance(raw, dict) else None
+        if not isinstance(template, dict):
+            raise PanelError("bad_response", operation="POST /xray/", detail="no template")
+        url = raw.get("outboundTestUrl")
+        return {"template": template, "testUrl": url if isinstance(url, str) else None}
+
+    def update_xray_template(self, template: dict, test_url: Optional[str]) -> None:
+        """The whole template as a form field; the test URL as read, or v3.0+ would put its
+        own default in its place."""
+        if self.xray_prefix is None:
+            self.xray_template()
+        form = {"xraySetting": json.dumps(template, ensure_ascii=False, indent=2)}
+        if test_url is not None:
+            form["outboundTestUrl"] = test_url
+        self.request("POST", f"{self.xray_prefix}update", form=form)
+
+    def restart_xray(self) -> None:
+        """v3.0-v3.3 save the template without applying it: Xray restarts on request."""
+        self.request("POST", RESTART_XRAY)
+
     def online(self) -> int:
         try:
             raw = self.request("POST", ONLINES)
@@ -279,8 +328,20 @@ class XuiClient:
             # and tells which settings this release has.
             read = self.subscription_settings(location.version)
             info["routing"] = with_settings(info["routing"], read)
+        info["xray"] = self.xray_summary(xui_model.is_v3(location.version, info["csrf"]))
         return xui_model.snapshot(location.version, self.inbounds(), address, name,
                                   info, location.panel_domain, self.online())  # fmt: skip
+
+    def xray_summary(self, writable: bool) -> Optional[dict]:
+        """K35: what the checks need of the Xray template; None: the panel did not give it.
+        KERBEROS writes it on v3 only."""
+        from kerberos.fixes.xui_xray import summary
+
+        try:
+            template = self.xray_template()["template"]
+        except PanelError:
+            return None
+        return summary(template, writable)
 
 
 def origin(url: str) -> str:

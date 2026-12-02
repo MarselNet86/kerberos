@@ -42,6 +42,29 @@ PROFILE = {
 }
 
 
+def json_rules() -> list[dict]:
+    """K35: PROFILE as Xray rules for `subJsonRules` of the JSON subscription, whose own
+    client template has the outbounds `direct`, `block` and `proxy`: MAX blocked first,
+    then Russian sites and addresses directly."""
+    return [
+        {"type": "field", "outboundTag": "block", "domain": list(PROFILE["BlockSites"])},
+        {"type": "field", "outboundTag": "direct", "domain": list(PROFILE["DirectSites"])},
+        {"type": "field", "outboundTag": "direct", "ip": list(PROFILE["DirectIp"])},
+    ]
+
+
+def parse_json_rules(text: str) -> Optional[list]:
+    """`subJsonRules` as a list; [] for nothing; None: not a JSON array (the panel ignores
+    it, and KERBEROS does not write over it)."""
+    if not (text or "").strip():
+        return []
+    try:
+        rules = json.loads(text)
+    except ValueError:
+        return None
+    return rules if isinstance(rules, list) else None
+
+
 def routing_link() -> str:
     """The Happ deeplink of PROFILE, one line, to paste into the panel."""
     compact = json.dumps(PROFILE, separators=(",", ":"), ensure_ascii=False)
@@ -144,6 +167,10 @@ def with_settings(routing: dict, view: Optional[dict]) -> dict:
     if "subIncyRoutingRules" in view:
         result["incy"] = {"enabled": truthy(view.get("subIncyEnableRouting")),
                           "rules": str(view.get("subIncyRoutingRules") or "")}  # fmt: skip
+    if "subJsonEnable" in view:  # K35: the JSON subscription, as the API reads it
+        result.update(json=truthy(view["subJsonEnable"]),
+                      jsonRules=str(view.get("subJsonRules") or ""),
+                      jsonRouting=str(view.get("subJsonRoutingRules") or ""))  # fmt: skip
     if "subHappPingType" in view:
         result["ping"] = {"autoDetect": truthy(view.get("subHappAutoDetect")),
                           "type": str(view.get("subHappPingType") or "")}  # fmt: skip

@@ -233,13 +233,18 @@ def padding_state(stream: dict) -> str:
     return "none"
 
 
-def padding_in_links(version: str, csrf: Optional[bool] = None) -> bool:
-    """3x-ui puts the XHTTP padding into client links from v3.0 (`buildXhttpExtra`); v2
-    never did. A version `x-ui -v` did not tell: only v3 hands out a CSRF token."""
+def is_v3(version: str, csrf: Optional[bool] = None) -> bool:
+    """3x-ui v3.0 or later. A version `x-ui -v` did not tell: only v3 hands out a CSRF token."""
     match = VERSION.match(version or "")
     if match:
         return int(match.group(1)) >= 3
     return bool(csrf)
+
+
+def padding_in_links(version: str, csrf: Optional[bool] = None) -> bool:
+    """3x-ui puts the XHTTP padding into client links from v3.0 (`buildXhttpExtra`); v2
+    never did."""
+    return is_v3(version, csrf)
 
 
 def snapshot(

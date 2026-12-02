@@ -102,6 +102,8 @@ def warning_of(item: PlanItem, kind: str = "remnawave") -> Optional[str]:
         return t("fix.xui_links.warning", domain=item.params.get("domain") or "…")
     if item.fix_id == "xui.sub_routing" and item.params.get("own"):
         return t("fix.xui_routing.warning.own")  # K33: their own profile goes
+    if item.fix_id == "xui.xray_template":
+        return t("fix.xui_xray.warning")  # K35: the panel restarts Xray
     return None
 
 

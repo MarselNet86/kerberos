@@ -70,9 +70,9 @@ def changes_of(app, *fix_ids):
 
 # -- the panel as the source has it ---------------------------------------------------
 @pytest.mark.parametrize("release, keys", [
-    ((3, 4), {"subEnableRouting", "subRoutingRules"}),
+    ((3, 4), {"subEnableRouting", "subRoutingRules", "subJsonEnable", "subJsonRules"}),
     ((3, 5), {"subEnableRouting", "subRoutingRules", "subIncyEnableRouting",
-              "subIncyRoutingRules"}),
+              "subIncyRoutingRules", "subJsonEnable", "subJsonRules"}),
     ((3, 8), set(xui_subscription.KEYS)),
 ])  # fmt: skip
 def test_the_read_has_the_keys_of_its_release(release, keys):
@@ -240,8 +240,9 @@ def test_one_button_turns_the_routing_and_the_ping_type_on():
     after = {f["checkId"]: f for f in last_run(app)["findingsAfter"]}
     assert after["xui.sub_ru_direct"]["ok"] and after["xui.ping_type"]["ok"]
     end = flat(titled(term, "done.title")[-1])
-    # The tasks are numbered as the start screen shows them (K34 adds «Туннель за CDN»).
-    assert f"✓ 5. {t('task.subscription')}" in end
+    # The tasks are numbered as the start screen shows them (K34 adds «Туннель за CDN»,
+    # K35 «Конфиг сервера»).
+    assert f"✓ 6. {t('task.subscription')}" in end
     assert t("todo.xui_routing")[:40] not in end
 
 
