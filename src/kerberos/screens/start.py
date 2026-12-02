@@ -36,7 +36,7 @@ SECONDS = {
     "self_steal": 180, "reserve": 10, "access.admin_keys": 10, "ssh.key_only": 30,
     "fail2ban.sshd": 60, "hostkeys.regenerate": 20, "ssh.port": 45, "ssh.panel_only": 30,
     "mptcp.guard": 10, "node_api.panel_only": 40, "ports.drop": 10, "cdn.edge_only": 20,
-    "watch.install": 40, "panel.portal": 120, "xui.panel_hide": 60,
+    "watch.install": 40, "panel.portal": 120, "xui.panel_hide": 60, "xui.xray_template": 20,
 }  # fmt: skip
 OTHER_SECONDS = 10  # changes in the panel: a request or two
 

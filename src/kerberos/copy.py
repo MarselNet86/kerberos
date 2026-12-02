@@ -215,6 +215,7 @@ TEXT: dict[str, str] = {
     "task.scanners": "Закрою дыры для сканеров",
     "task.panel_login": "Спрячу панель",
     "task.cdn": "Туннель за CDN",
+    "task.server": "Настрою конфиг Xray сервера",
     "task.subscription": "Настрою подписку",
     "task.watch": "Наблюдение за блокировками",
     "task.other": "Другие исправления",
@@ -787,6 +788,55 @@ TEXT: dict[str, str] = {
     "check.xui.padding.short": "нет паддинга XHTTP",
     "fix.xui.padding.label": "Паддинг XHTTP в инбаунде и в ссылках клиентов",
     "fix.xui.padding.short": "паддинг XHTTP",
+    # K35: the owner's config on 3x-ui: the Xray template and the JSON subscription
+    "check.xui.xray_block.title": "Xray сервера не блокирует частные адреса или торренты",
+    "check.xui.xray_block.threat": (
+        "Торренты через сервер приносят хостеру жалобы на нарушение авторских прав, а через "
+        "частные адреса клиенты дотягиваются до служб самого сервера, панели в том числе"
+    ),
+    "check.xui.xray_block.how": (
+        "KERBEROS добавляет в шаблон Xray блок частных адресов и торрентов"
+    ),
+    "check.xui.xray_block.manual": (
+        "в 3x-ui «Настройки Xray → Маршрутизация» добавьте правила: geoip:private и протокол "
+        "bittorrent на выход blocked"
+    ),
+    "check.xui.xray_block.short": "нет блока торрентов и частных адресов",
+    "check.xui.xray_stats.title": (
+        "Не видно, сколько российских сайтов и проверок IP идёт через сервер"
+    ),
+    "check.xui.xray_stats.threat": (
+        "Через них приложения узнают адрес сервера, а без счётчиков этого не заметить"
+    ),
+    "check.xui.xray_stats.how": (
+        "KERBEROS добавляет выходы ru и ipcheck со своими правилами и включает счётчики "
+        "исходящего трафика"
+    ),
+    "check.xui.xray_stats.manual": "обновите 3x-ui до v3: в v2 KERBEROS шаблон Xray не пишет",
+    "check.xui.xray_stats.short": "не видно российский трафик",
+    "fix.xui.xray_template.label": (
+        "Конфиг Xray сервера: выходы ru и ipcheck, счётчики, блок торрентов"
+    ),
+    "fix.xui.xray_template.short": "конфиг Xray сервера",
+    "fix.xui_xray.warning": (
+        "Панель 3x-ui перезапустит Xray: клиенты переподключатся за секунды. Ваши выходы и "
+        "правила останутся, KERBEROS добавит свои."
+    ),
+    "check.xui.sub_json_ru.title": "JSON-подписка 3x-ui ведёт российские сайты через сервер",
+    "check.xui.sub_json_ru.threat": (
+        "Российские сайты и приложения видят IP сервера и могут сообщить о нём, "
+        "а сами работают медленнее"
+    ),
+    "check.xui.sub_json_ru.how": (
+        "KERBEROS дописывает в правила JSON-подписки российские сайты напрямую и блок MAX"
+    ),
+    "check.xui.sub_json_ru.manual": (
+        "в 3x-ui «Настройки → Подписка → JSON» добавьте в свой профиль маршрутизации "
+        "российские сайты напрямую или уберите его, тогда KERBEROS допишет правила сам"
+    ),
+    "check.xui.sub_json_ru.short": "JSON-подписка: российские сайты через сервер",
+    "fix.xui.sub_json.label": "JSON-подписка: российские сайты напрямую",
+    "fix.xui.sub_json.short": "JSON-подписка: российские сайты напрямую",
     "check.dpi.fragment.title": "Фрагментация ClientHello не нужна",
     "check.dpi.fragment.threat": "",
     "check.dpi.fragment.how": "со своим доменом SNI совпадает с IP: резать нечего",
@@ -1266,6 +1316,7 @@ TEXT: dict[str, str] = {
     "area.scanners": "Дыры для сканеров",
     "area.panel_login": "Вход в панель",
     "area.cdn": "Туннель за CDN",
+    "area.server": "Конфиг сервера",
     "area.subscription": "Подписка",
     "area.watch": "Наблюдение",
     "area.other": "Другое",

@@ -43,9 +43,12 @@ PANEL_ORDER = (
     "xui.fingerprint",
     "xui.padding",
     "xui.links_domain",
+    # K35: the Xray template of 3x-ui restarts Xray: once, before the settings.
+    "xui.xray_template",
     # K33: the subscription settings of 3x-ui, the routing before the ping type that needs it.
     "xui.sub_routing",
     "xui.ping_type",
+    "xui.sub_json",
     "panel.portal",
     "xui.panel_hide",
 )
@@ -84,7 +87,12 @@ IMPLEMENTED = {
     "xui.padding",
     "xui.sub_routing",
     "xui.ping_type",
+    "xui.sub_json",
+    "xui.xray_template",
 }
+# Low risk, yet marked by default: the 3x-ui panel on an IP (K31) and the owner's config of
+# the server (K35), which the owner wants in place at once.
+OWNER_MARKS = {"xui.panel_hide", "xui.xray_template"}
 # K34: fixes of 3x-ui inbounds; the plan item names them by tag, as the finding does.
 XUI_INBOUND_FIXES = {"xui.fingerprint", "xui.padding"}
 ACCESS_FIXES = {"ssh.key_only", "ssh.port", "hostkeys.regenerate", "ssh.panel_only"}
@@ -258,8 +266,7 @@ def build_plan(
         # nets: they get marked once that is done.
         item.selected = (
             item.blocked is None
-            # The 3x-ui panel on an IP is a low risk, yet the owner wants it moved (K31).
-            and (item.risk in ("high", "medium") or item.fix_id == "xui.panel_hide")
+            and (item.risk in ("high", "medium") or item.fix_id in OWNER_MARKS)
             and item.fix_id not in ("watch.install", *PERSON_MARKS, *NEEDS_INPUT)
         )
     from kerberos.fixes import xui_subscription

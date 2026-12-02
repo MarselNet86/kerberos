@@ -674,6 +674,66 @@ def xui_ping_type(data: CheckInput) -> list[Finding]:
                     fix_id="xui.ping_type" if routing.get("writable") else None)]  # fmt: skip
 
 
+@check("xui.sub_json_ru", "routing", "medium", "xui.sub_json", "fix", panels=("3x-ui",))
+def xui_sub_json_ru(data: CheckInput) -> list[Finding]:
+    """K35: the JSON subscription of 3x-ui v3, when on, sends Russian sites through the
+    server. A JSON routing profile (v3.8+) replaces its rules and is judged like Happ's; a
+    profile at a URL is the person's own business. In v2 xui.sub_ru_direct judges it."""
+    from kerberos.fixes import xui_routing
+
+    routing = (data.snapshot.panel_info or {}).get("routing")
+    if not routing or not routing["happ"] or not routing.get("json"):
+        return []
+    own = str(routing.get("jsonRouting") or "").strip()
+    fix_id = None
+    if own:
+        profile = xui_routing.parse_routing(own)
+        if profile == xui_routing.REMOTE:
+            return []
+        ok = isinstance(profile, dict) and xui_routing.profile_ru_direct(profile)
+    else:
+        text = str(routing.get("jsonRules") or "")
+        ok = xui_routing.json_rules_ru_direct(text)
+        if routing.get("writable") and xui_routing.parse_json_rules(text) is not None:
+            fix_id = "xui.sub_json"
+    return [finding("xui.sub_json_ru", "panel", ok, {} if ok else {"own": bool(own)},
+                    fix_id=fix_id)]  # fmt: skip
+
+
+def xray_finding(data: CheckInput, check_id: str, ok_of) -> list[Finding]:
+    """K35: one of the two checks of the Xray template of 3x-ui (§7.6 «Шаблон Xray»)."""
+    xray = (data.snapshot.panel_info or {}).get("xray")
+    if not xray:
+        return []
+    ok, evidence = ok_of(xray)
+    return [finding(check_id, "panel", ok, evidence,
+                    fix_id="xui.xray_template" if xray.get("writable") else None)]  # fmt: skip
+
+
+@check("xui.xray_block", "routing", "medium", "xui.xray_template", "fix", panels=("3x-ui",))
+def xui_xray_block(data: CheckInput) -> list[Finding]:
+    """Torrents through the server bring the hoster copyright complaints; private addresses
+    let clients reach the server's own services, the panel among them."""
+
+    def ok_of(xray: dict) -> tuple[bool, dict]:
+        missing = [k for k, v in xray["blocks"].items() if not v]
+        return not missing, {"missing": missing} if missing else {}
+
+    return xray_finding(data, "xui.xray_block", ok_of)
+
+
+@check("xui.xray_stats", "routing", "low", "xui.xray_template", "fix", panels=("3x-ui",))
+def xui_xray_stats(data: CheckInput) -> list[Finding]:
+    """Without ru and ipcheck and the outbound counters nobody sees how many Russian sites
+    and IP checks go through the server: that is how apps learn its address."""
+
+    def ok_of(xray: dict) -> tuple[bool, dict]:
+        missing = [k for k, v in xray["counting"].items() if not v]
+        return not missing, {"missing": missing} if missing else {}
+
+    return xray_finding(data, "xui.xray_stats", ok_of)
+
+
 @check("panel_server.ssh", "scanning", "high", None, "manual", panels=REMNAWAVE)
 def panel_server_ssh(data: CheckInput) -> list[Finding]:
     if data.panel_ssh is None:

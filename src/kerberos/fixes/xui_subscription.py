@@ -1,10 +1,12 @@
 """The subscription of 3x-ui, written by KERBEROS (tech.md §7.6 «Подписка», K33).
 
-Two changes of the panel's own settings, through its API (§7.6 «Настройки», v3.2+):
+Changes of the panel's own settings, through its API (§7.6 «Настройки», v3.2+):
 - xui.sub_routing: Happ's routing on with the KERBEROS profile, Russian sites directly; from
   v3.5 Incy's too, when the person has no Incy profile of their own;
 - xui.ping_type (v3.8+): the Happ headers on (`subHappAutoDetect`) with Ping-Type
-  proxy-head: Happ measures the delay with a HEAD through the tunnel, not by pinging the IP.
+  proxy-head: Happ measures the delay with a HEAD through the tunnel, not by pinging the IP;
+- xui.sub_json (K35): the same profile as Xray rules in `subJsonRules` of the JSON
+  subscription, after the person's own rules.
 
 With the Happ headers on and the routing off, 3x-ui sends every Happ client
 «Routing-Enable: 0» (internal/sub/controller.go, ApplyCommonHeaders), and Happ switches off
@@ -18,17 +20,27 @@ secrets: what was there goes into the change, and a 0600 snapshot keeps it too.
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any, Callable, Optional
 
 from kerberos.fixes.panel_changes import diff_text
-from kerberos.fixes.xui_routing import PROFILE, parse_routing, routing_link, truthy
+from kerberos.fixes.xui_routing import (
+    PROFILE,
+    json_rules,
+    parse_json_rules,
+    parse_routing,
+    routing_link,
+    truthy,
+)
 
 ROUTING = "xui.sub_routing"
 PING = "xui.ping_type"
-FIXES = (ROUTING, PING)
+SUB_JSON = "xui.sub_json"  # K35: the rules of the JSON subscription
+FIXES = (ROUTING, PING, SUB_JSON)
 KEYS = ("subEnableRouting", "subRoutingRules", "subIncyEnableRouting", "subIncyRoutingRules",
-        "subHappAutoDetect", "subHappPingType")  # fmt: skip
+        "subHappAutoDetect", "subHappPingType", "subJsonEnable", "subJsonRules",
+        "subJsonRoutingRules")  # fmt: skip
 # HEAD through the tunnel, as Remnawave's sub.ping_type writes; the panel offers proxy,
 # proxy-head, tcp and icmp (frontend HappSettingsContent.tsx), and sends http as proxy.
 PING_TYPE = "proxy-head"
@@ -62,6 +74,16 @@ def wanted(fix_id: str, view: dict) -> tuple[dict, Optional[str]]:
         if "subIncyRoutingRules" in view and not str(view["subIncyRoutingRules"] or "").strip():
             changes.update(subIncyEnableRouting=True, subIncyRoutingRules=link)
         return changes, None
+    if fix_id == SUB_JSON:
+        if "subJsonRules" not in view:
+            return {}, "xui_settings_old"
+        rules = parse_json_rules(str(view.get("subJsonRules") or ""))
+        own_profile = str(view.get("subJsonRoutingRules") or "").strip()
+        if not truthy(view.get("subJsonEnable")) or own_profile or rules is None:
+            return {}, "changed_in_panel"  # switched off, or the person's own routing now
+        # The person's rules first: their choice wins; KERBEROS's after them, once.
+        new = rules + [r for r in json_rules() if r not in rules]
+        return {"subJsonRules": json.dumps(new, ensure_ascii=False)}, None
     if "subHappPingType" not in view:
         return {}, "xui_settings_old"
     if not truthy(view.get("subEnableRouting")):
