@@ -48,6 +48,10 @@ DEFAULTS = (
         },
     ),
     ((3, 5), {"subIncyEnableRouting": False, "subIncyRoutingRules": ""}),
+    # K37: JSON on the plain subscription URL for a matching User-Agent (v3.6), and the
+    # probe of the subscription balancers (v3.7)
+    ((3, 6), {"subJsonAutoDetect": False, "subJsonUserAgentRegex": ""}),
+    ((3, 7), {"subJsonObservatory": ""}),
     (
         (3, 8),
         {
@@ -87,7 +91,7 @@ TEST_URL = "https://www.google.com/generate_204"  # what v3.0+ puts when none is
 # The JSON subscription's own client template (internal/sub/default.json): its one rule.
 JSON_DEFAULT_RULES = [{"type": "field", "network": "tcp,udp", "outboundTag": "proxy"}]
 # Typed fields of AllSetting: a string there fails the panel's JSON binding.
-BOOLS = {"subEnable", "subJsonEnable", "twoFactorEnable", "subEnableRouting",
+BOOLS = {"subEnable", "subJsonEnable", "subJsonAutoDetect", "twoFactorEnable", "subEnableRouting",
          "subIncyEnableRouting", "subHappAutoDetect"}  # fmt: skip
 INTS = {"webPort", "subPort"}
 
@@ -121,6 +125,9 @@ class FakeXui:
         self.restarts = 0
         self.xray_restarts = 0  # K35: Xray restarted by a template write or on request
         self.test_url: Optional[str] = None  # the outbound test URL as stored (v3.0+)
+        # K37: the other servers of this panel and its subscription balancers
+        self.nodes: list[dict] = []
+        self.balancers: list[dict] = []
 
     # -- test helpers ------------------------------------------------------
     def fail(self, method: str, path: str, kind: Union[int, str], times: int = 1) -> None:
@@ -181,6 +188,7 @@ class FakeXui:
         if self.domain and lower.get("host") != self.domain:
             return 403, b""
         form = "x-www-form-urlencoded" in str(lower.get("content-type") or "")
+        pairs: dict = {}
         if form:
             # K35: the Xray template arrives as a form, as the panel's page sends it.
             pairs = parse_qs(body.decode("ascii") if body else "", keep_blank_values=True)
@@ -233,12 +241,172 @@ class FakeXui:
                 return 404, b"404 page not found"
             self.xray_restarts += 1
             return self._ok(None)
+        reserve = self._reserve(method, path, data, pairs, form)
+        if reserve is not None:
+            return reserve
         if method == "POST" and path == self.setting_prefix + "restartPanel":
             # The real panel answers, then restarts its web server and subscription.
             self.start_sub()
             self.restarts += 1
             return self._ok(None)
         return 404, b"404 page not found"
+
+    # -- the reserve of a multi-node panel (K37) ---------------------------------
+    def client_inbounds(self) -> dict:
+        """email → {subId, inboundIds}: the shared clients as the inbounds carry them."""
+        found: dict = {}
+        for item in self.inbounds:
+            settings = item["settings"]
+            settings = json.loads(settings) if isinstance(settings, str) else settings
+            for entry in settings.get("clients") or []:
+                record = found.setdefault(
+                    entry["email"], {"subId": entry.get("subId", ""), "inboundIds": [],
+                                     "entry": entry})  # fmt: skip
+                record["inboundIds"].append(item["id"])
+        return found
+
+    def _clients_of(self, item: dict) -> list:
+        settings = item["settings"]
+        if isinstance(settings, str):
+            settings = json.loads(settings)
+            item["settings"] = settings
+        return settings.setdefault("clients", [])
+
+    def _reserve(self, method: str, path: str, data: Any, pairs: dict,
+                 form: bool) -> Optional[tuple[int, bytes]]:  # fmt: skip
+        if method == "GET" and path == "panel/api/nodes/list" and self.release >= (3, 0):
+            return self._ok(copy.deepcopy(self.nodes))
+        if method == "GET" and path == "panel/api/clients/list" and self.release >= (3, 1):
+            return self._ok([{"email": email, "subId": record["subId"],
+                              "inboundIds": record["inboundIds"], "enable": True}
+                             for email, record in self.client_inbounds().items()])  # fmt: skip
+        if method == "POST" and path in ("panel/api/clients/bulkAttach",
+                                         "panel/api/clients/bulkDetach"):  # fmt: skip
+            if self.release < (3, 2):
+                return None
+            if form or not isinstance(data, dict):
+                raise ContractError("bulk attach and detach take JSON (ShouldBindJSON)")
+            return self._bulk(path.endswith("Attach"), data)
+        if not path.startswith("panel/api/sub-balancers") or self.release < (3, 7):
+            return None
+        if method == "GET" and path == "panel/api/sub-balancers":
+            return self._ok(copy.deepcopy(self.balancers))
+        if method == "POST" and path == "panel/api/sub-balancers":
+            return self._create_balancer(pairs if form else {})
+        if method == "POST" and path.endswith("/del"):
+            ident = path.split("/")[-2]
+            kept = [b for b in self.balancers if str(b["id"]) != ident]
+            if len(kept) == len(self.balancers):
+                return self._fail("sub balancer not found")
+            self.balancers = kept
+            return self._ok("")
+        return None
+
+    def _bulk(self, attach: bool, data: dict) -> tuple[int, bytes]:
+        emails, ids = data.get("emails") or [], data.get("inboundIds") or []
+        records = self.client_inbounds()
+        done = skipped = 0
+        for ident in ids:
+            target = next((i for i in self.inbounds if i["id"] == ident), None)
+            if target is None:
+                return self._fail("Inbound not found")
+            clients = self._clients_of(target)
+            for email in emails:
+                there = any(c["email"] == email for c in clients)
+                if attach and not there and email in records:
+                    clients.append(copy.deepcopy(records[email]["entry"]))
+                    done += 1
+                elif not attach and there:
+                    clients[:] = [c for c in clients if c["email"] != email]
+                    done += 1
+                else:
+                    skipped += 1
+        key = "attached" if attach else "detached"
+        return self._ok({key: done, "skipped": skipped, "errors": []})
+
+    def _create_balancer(self, pairs: dict) -> tuple[int, bytes]:
+        """As the panel binds the form: inboundIds with PostFormArray (a JSON body loses
+        them), memberWeights one field with a JSON object (v3.8+), for leastLoad only."""
+        ids = [int(v) for v in pairs.get("inboundIds", [])]
+        if not ids:
+            return self._fail("balancer must select at least one inbound")
+        strategy = (pairs.get("strategy") or ["random"])[-1] or "random"
+        if strategy not in ("leastLoad", "leastPing", "random", "roundRobin"):
+            return self._fail("invalid balancer strategy")
+        weights: dict = {}
+        if self.release >= (3, 8) and pairs.get("memberWeights"):
+            weights = json.loads(pairs["memberWeights"][-1])
+            if weights and strategy != "leastLoad":
+                return self._fail("balancer weights only apply to the leastLoad strategy")
+            if any(float(v) <= 0 for v in weights.values()):
+                return self._fail("balancer member weights must be a positive float32 value")
+            weights = {k: v for k, v in weights.items() if int(k) in ids}
+        enabled = (pairs.get("enabled") or ["true"])[-1].lower() == "true"
+        row = {"id": max([b["id"] for b in self.balancers] + [0]) + 1,
+               "remark": (pairs.get("remark") or [""])[-1], "strategy": strategy,
+               "inboundIds": ids, "memberWeights": weights or None,
+               "sortOrder": max(1, int((pairs.get("sortOrder") or ["1"])[-1])),
+               "enabled": enabled}  # fmt: skip
+        if not row["remark"].strip():
+            return self._fail("balancer remark is required")
+        self.balancers.append(row)
+        return self._ok(copy.deepcopy(row))
+
+    def json_sub(self, sub_id: str, user_agent: str) -> Optional[list]:
+        """The plain subscription URL as a JSON answer, as 3x-ui gives it (K37): only with
+        the JSON subscription on, the auto-detection on and a User-Agent its regex matches;
+        None: links. One document per inbound of the subscriber, then one per balancer that
+        has a member among them (json_service.go buildBalancerConfig)."""
+        served = self.served if self.served is not None else self._typed()
+        regex = str(served.get("subJsonUserAgentRegex") or "").strip()
+        if not (served.get("subJsonEnable") is True and served.get("subJsonAutoDetect") is True
+                and regex and re.search(regex, user_agent)):  # fmt: skip
+            return None
+        mine = [i for i in self.inbounds if i.get("enable", True)
+                and any(c.get("subId") == sub_id for c in self._clients_of(i))]  # fmt: skip
+        docs = [{"remarks": i["remark"], "outbounds": [self._proxy(i)]} for i in mine]
+        for row in self.balancers:
+            members = [i for i in mine if i["id"] in row["inboundIds"]]
+            if not row["enabled"] or not members:
+                continue
+            outbounds, costs = [], []
+            for item in members:
+                proxy = self._proxy(item)
+                base = f"bal-{row['id']}-{item['protocol']}"
+                tag = base
+                n = 2
+                while any(o["tag"] == tag for o in outbounds):
+                    tag, n = f"{base}-{n}", n + 1
+                proxy["tag"] = tag
+                outbounds.append(proxy)
+                weight = (row.get("memberWeights") or {}).get(str(item["id"]))
+                costs.append({"regexp": True, "match": f"^{tag}$", "value": weight or 1.0})
+            strategy: dict = {"type": row["strategy"]}
+            if row["strategy"] == "leastLoad" and row.get("memberWeights"):
+                strategy["settings"] = {"costs": costs}
+            balancer = {"tag": "balancer", "selector": [f"bal-{row['id']}-"],
+                        "strategy": strategy}  # fmt: skip
+            doc: dict = {"remarks": row["remark"], "outbounds": outbounds,
+                         "routing": {"balancers": [balancer],
+                                     "rules": [{"type": "field", "network": "tcp,udp",
+                                                "balancerTag": "balancer"}]}}  # fmt: skip
+            if row["strategy"] in ("leastLoad", "leastPing"):
+                balancer["fallbackTag"] = outbounds[0]["tag"]
+                probe = json.loads(served.get("subJsonObservatory") or "{}") or {}
+                doc["burstObservatory"] = {
+                    "subjectSelector": [f"bal-{row['id']}-"],
+                    "pingConfig": {"destination": probe.get("destination")
+                                   or "https://www.google.com/generate_204",
+                                   "interval": probe.get("interval") or "1m"},
+                }  # fmt: skip
+            docs.append(doc)
+        return docs
+
+    def _proxy(self, item: dict) -> dict:
+        node = next((n for n in self.nodes if n["id"] == item.get("nodeId")), None)
+        return {"tag": "proxy", "protocol": item["protocol"],
+                "settings": {"address": node["address"] if node else "server",
+                             "port": item["port"]}}  # fmt: skip
 
     # -- the Xray template (§7.6 «Шаблон Xray», K35) ----------------------------
     @property

@@ -27,6 +27,7 @@ FIX_AREA = {
     "self_steal.hosts": "domain",
     "xui.reality": "domain",
     "reserve": "domain",
+    "xui.reserve": "domain",  # K37: the reserve of 3x-ui, a balancer of the subscription
     "access.admin_keys": "access",
     "ssh.key_only": "access",
     "fail2ban.sshd": "access",
@@ -58,9 +59,9 @@ FIX_AREA = {
 # Rows of the block «KERBEROS сделает сам» in S7, in this order. Own domain is not
 # among them: it has a block of its own, a row a node, where the domain is typed.
 PLAN_GROUPS = ("access", "ssh_port", "ssh_panel", "scanners", "panel_login", "cdn",
-               "server", "subscription", "watch")  # fmt: skip
+               "server", "reserve", "subscription", "watch")  # fmt: skip
 OWN_GROUP = {"ssh.port": "ssh_port", "ssh.panel_only": "ssh_panel", "panel.portal": "panel_login",
-             "xui.panel_hide": "panel_login"}  # fmt: skip
+             "xui.panel_hide": "panel_login", "xui.reserve": "reserve"}  # fmt: skip
 
 
 def area_of(fix_id: Optional[str]) -> str:

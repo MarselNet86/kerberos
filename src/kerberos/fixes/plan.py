@@ -49,6 +49,8 @@ PANEL_ORDER = (
     "xui.sub_routing",
     "xui.ping_type",
     "xui.sub_json",
+    # K37: the reserve turns the JSON subscription on for Happ: after the rules of it.
+    "xui.reserve",
     "panel.portal",
     "xui.panel_hide",
 )
@@ -56,7 +58,7 @@ PANEL_ORDER = (
 PANEL_NODE_FIXES = {"xhttp.padding"}
 # Fixes that wait for input in S7: a domain with matching DNS, a confirmed list of nets,
 # the login of the portal (§10.10).
-NEEDS_INPUT = {"self_steal", "cdn.edge_only", "panel.portal"}
+NEEDS_INPUT = {"self_steal", "cdn.edge_only", "panel.portal", "xui.reserve"}
 # Changes of how the person gets in: never marked by default nor by `a` (§6 S7). The 3x-ui
 # panel moves by default since K31: the owner wants port 2053 and an IP gone at once.
 PERSON_MARKS = {"ssh.port", "ssh.panel_only", "panel.portal"}
@@ -89,6 +91,7 @@ IMPLEMENTED = {
     "xui.ping_type",
     "xui.sub_json",
     "xui.xray_template",
+    "xui.reserve",
 }
 # Low risk, yet marked by default: the 3x-ui panel on an IP (K31) and the owner's config of
 # the server (K35), which the owner wants in place at once.
@@ -279,8 +282,21 @@ def build_plan(
     from kerberos.fixes import xui_subscription
 
     xui_subscription.plan(items, data)  # K33: the person's own profile, the ping type
+    reserve_plan(items, data)  # K37: the reserve of 3x-ui waits for its choice
     node_index = {n.node.uuid: i for i, n in enumerate(data.nodes)}
     return sorted(items.values(), key=lambda i: order_key(i, node_index))
+
+
+def reserve_plan(items: dict, data: CheckInput) -> None:
+    """K37: the row of the 3x-ui reserve knows its main inbounds and the inbounds of the
+    other nodes that can stand in; it waits until one is chosen (r, or the start screen)."""
+    item = items.get(("panel", "xui.reserve"))
+    if item is None:
+        return
+    info = (data.snapshot.panel_info or {}).get("reserve") or {}
+    item.params = {"mains": list(info.get("mains") or []),
+                   "candidates": list(info.get("candidates") or []), "reserve": None}  # fmt: skip
+    item.selected = False
 
 
 def panel_item(items: dict, finding: Finding, data: CheckInput) -> None:

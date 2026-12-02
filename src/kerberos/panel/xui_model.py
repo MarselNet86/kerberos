@@ -79,6 +79,64 @@ def inbound(raw: Any) -> dict:
     }
 
 
+def _int(value: Any) -> Optional[int]:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _ids(value: Any, what: str) -> list[int]:
+    if value is None:
+        return []
+    if not isinstance(value, list) or any(_int(v) is None for v in value):
+        raise _bad(f"{what} is not a list of ids")
+    return list(value)
+
+
+def node(raw: Any) -> dict:
+    """K37: one node of /panel/api/nodes/list (v3.0+): another 3x-ui this panel runs."""
+    if not isinstance(raw, dict) or _int(raw.get("id")) is None:
+        raise _bad("node id")
+    return {
+        "id": raw["id"],
+        "name": str(raw.get("name") or ""),
+        "address": str(raw.get("address") or ""),
+        "status": str(raw.get("status") or ""),
+        "enable": raw.get("enable", True) is not False,
+    }
+
+
+def client(raw: Any) -> dict:
+    """K37: one shared client of /panel/api/clients/list (v3.1+) and the inbounds it is on."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("email"), str):
+        raise _bad("client email")
+    return {
+        "email": raw["email"],
+        "subId": str(raw.get("subId") or ""),
+        "inboundIds": _ids(raw.get("inboundIds"), "client inboundIds"),
+        "enable": raw.get("enable", True) is not False,
+    }
+
+
+def balancer(raw: Any) -> dict:
+    """K37: one subscription balancer of /panel/api/sub-balancers (v3.7+)."""
+    if not isinstance(raw, dict) or _int(raw.get("id")) is None:
+        raise _bad("balancer id")
+    weights = raw.get("memberWeights") or {}
+    if not isinstance(weights, dict):
+        raise _bad("balancer memberWeights")
+    try:
+        parsed = {int(k): float(v) for k, v in weights.items()}
+    except (TypeError, ValueError) as exc:
+        raise _bad("balancer memberWeights") from exc
+    return {
+        "id": raw["id"],
+        "remark": str(raw.get("remark") or ""),
+        "strategy": str(raw.get("strategy") or "random"),
+        "inboundIds": _ids(raw.get("inboundIds"), "balancer inboundIds"),
+        "memberWeights": parsed,
+        "enabled": raw.get("enabled", True) is not False,
+    }
+
+
 def is_ip(value: str) -> bool:
     try:
         ipaddress.ip_address(value.strip("[]"))

@@ -91,6 +91,8 @@ def warning_of(item: PlanItem, kind: str = "remnawave") -> Optional[str]:
         return t("fix.padding.warning")
     if item.fix_id == "panel.portal":
         return t("fix.portal.warning")
+    if item.fix_id == "xui.reserve":
+        return t("fix.xui_reserve.warning")
     if item.fix_id == "xui.panel_hide":
         port = item.params.get("port")
         if port:
@@ -421,9 +423,12 @@ def fix_label(app: App, item: Any) -> str:
     params = item.params if isinstance(item, PlanItem) else item["params"]
     ports = ", ".join(params.get("ports", []))
     spare = params.get("reserve")
+    # The 3x-ui reserve is an inbound of another node (K37): its node's name is kept.
+    reserve = params.get("reserveNode") or (app.session_name(spare) if spare and
+                                            fix_id != "xui.reserve" else "")  # fmt: skip
     label = t(label_key(fix_id, params), ports=ports, port=params.get("port", ""),
               domain=params.get("domain") or "…", nets=len(params.get("nets") or []),
-              reserve=app.session_name(spare) if spare else "",
+              reserve=reserve or "…",
               profile=params.get("profile", ""))  # fmt: skip
     return app.mask(label)
 
@@ -500,7 +505,38 @@ def waits_for_input(item: PlanItem) -> bool:
         return not item.params.get("nets")
     if item.fix_id == "panel.portal":
         return not item.params.get("login")
+    if item.fix_id == "xui.reserve":
+        return item.params.get("reserve") is None
     return False
+
+
+def choose_xui_reserve(app: App, session: Session, item: PlanItem, asked: bool = False) -> None:
+    """K37: the reserve server of 3x-ui, an inbound of another node of this panel, or
+    none. `asked`: the start screen asks it by itself, once, after the domain."""
+    from kerberos.ui.widgets import Menu
+
+    options = [(str(c["id"]), app.mask(t("xui_reserve.option", node=c["node"], tag=c["tag"],
+                                         port=c["port"])), "")
+               for c in item.params.get("candidates") or []]  # fmt: skip
+    options.append(("none", t("xui_reserve.none"), ""))
+    menu = Menu(options)
+
+    def handle(key: str) -> Optional[str]:
+        return "" if key == "esc" else menu.handle(key)
+
+    body = Group(Text(t("xui_reserve.title"), style="bold"),
+                 Hanging(t("xui_reserve.ask")), Text(""), menu)  # fmt: skip
+    keys = (("↑↓", t("keys.select")), ("Enter", t("keys.next")),
+            ("Esc", t("xui_reserve.skip" if asked else "keys.back")))  # fmt: skip
+    choice = app.interact(t("start.title" if asked else "plan.title"), body, keys, handle)
+    if choice == "" and not asked:
+        return
+    chosen = next((c for c in item.params.get("candidates") or []
+                   if str(c["id"]) == choice), None)  # fmt: skip
+    item.params["reserve"] = chosen["id"] if chosen else None
+    item.params["reserveNode"] = chosen["node"] if chosen else None
+    item.params["reserveTag"] = chosen["tag"] if chosen else None
+    item.selected = chosen is not None
 
 
 def ask_portal_login(app: App, session: Session, item: PlanItem) -> None:
@@ -576,7 +612,7 @@ DOMAIN_COLUMNS = [Column(most=3), Column(most=14), Column(flex=1, least=12), Col
                   Column(flex=1, least=10)]  # fmt: skip
 # What a group row asks before its items can be marked (e, p work on the group row too).
 NEEDS = {"self_steal": "plan.need_domain", "cdn.edge_only": "plan.need_edges",
-         "panel.portal": "plan.need_portal"}  # fmt: skip
+         "panel.portal": "plan.need_portal", "xui.reserve": "plan.need_xui_reserve"}  # fmt: skip
 
 
 def need_of(item: PlanItem) -> str:
@@ -615,6 +651,10 @@ def note_of(app: App, item: PlanItem) -> str:
     elif item.fix_id == "panel.portal":
         login = item.params.get("login")
         note = t("plan.portal.ok", login=login) if login else t("plan.portal.none")
+    elif item.fix_id == "xui.reserve":
+        node = item.params.get("reserveNode")
+        note = (t("plan.xui_reserve.ok", node=node, tag=item.params.get("reserveTag") or "")
+                if node else t("plan.xui_reserve.none"))  # fmt: skip
     elif warning_of(item):
         note = t("plan.has_warning")
     return app.mask(note)
@@ -968,6 +1008,10 @@ def step_plan(app: App, session: Session) -> Any:
         if hotkey(key) == "p" and portal is not None:
             ask_portal_login(app, session, portal)
             return None
+        spare = input_item(row, "xui.reserve")
+        if hotkey(key) == "r" and spare is not None:
+            choose_xui_reserve(app, session, spare)
+            return None
         if hotkey(key) == "f" and not xui:
             session.data["auto_finalize"] = not session.data.get("auto_finalize", False)
             return None
@@ -1006,6 +1050,8 @@ def step_plan(app: App, session: Session) -> Any:
                 hints.append(("e", t("keys.edges")))
             if input_item(row, "panel.portal") is not None:
                 hints.append(("p", t("keys.portal")))
+            if input_item(row, "xui.reserve") is not None:
+                hints.append(("r", t("keys.reserve")))
             if row.kind == "group":
                 hints.append((t("keys.space"), t("keys.toggle_group")))
                 opened = row.group in expanded

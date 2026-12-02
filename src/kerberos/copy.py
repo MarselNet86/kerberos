@@ -225,6 +225,7 @@ TEXT: dict[str, str] = {
     "task.server": "Настрою конфиг Xray сервера",
     "task.subscription": "Настрою подписку",
     "task.watch": "Наблюдение за блокировками",
+    "task.reserve": "Подключу резервный сервер",
     "task.other": "Другие исправления",
     "time.seconds": "{s} с",
     "time.minutes": "{m} мин {s} с",
@@ -843,6 +844,27 @@ TEXT: dict[str, str] = {
     ),
     "check.xui.sub_json_ru.short": "JSON-подписка: российские сайты через сервер",
     "fix.xui.sub_json.label": "JSON-подписка: российские сайты напрямую",
+    "check.xui.reserve_missing.title": "У сервера нет резервного",
+    "check.xui.reserve_missing.threat": (
+        "Если IP сервера заблокируют, клиенты останутся без VPN, пока вы не раздадите им "
+        "новую подписку"
+    ),
+    "check.xui.reserve_missing.how": (
+        "KERBEROS подключает резервный сервер этой панели: клиенты Happ сами переходят на "
+        "него, когда основной не отвечает"
+    ),
+    "check.xui.reserve_missing.manual": (
+        "добавьте второй сервер нодой в панели 3x-ui (v3.7 и новее), на нём инбаунд VLESS "
+        "Reality, и запустите KERBEROS снова"
+    ),
+    "check.xui.reserve_missing.short": "нет резервного сервера",
+    "fix.xui.reserve.label": "Резервный сервер: {reserve}",
+    "fix.xui.reserve.short": "резервный сервер",
+    "fix.xui_reserve.warning": (
+        "Happ будет получать подписку JSON-конфигами, первым — «KERBEROS авто»: переключение "
+        "на резерв работает, когда выбран он. Другие программы получают ссылки, как раньше. "
+        "Клиенты основного сервера появятся и на резервном."
+    ),
     "fix.xui.sub_json.short": "JSON-подписка: российские сайты напрямую",
     "check.dpi.fragment.title": "Фрагментация ClientHello не нужна",
     "check.dpi.fragment.threat": "",
@@ -1087,6 +1109,22 @@ TEXT: dict[str, str] = {
     "plan.portal.none": "нужны логин и пароль: p",
     "plan.portal.ok": "логин портала: {login}",
     "plan.need_portal": "У строки портала нет логина и пароля: нажмите p",
+    # K37: the reserve server of 3x-ui
+    "error.need_reserve": "не выбран резервный сервер",
+    "plan.need_xui_reserve": "У строки резерва не выбран резервный сервер: нажмите r",
+    "plan.xui_reserve.none": "r: выбрать резервный сервер",
+    "plan.xui_reserve.ok": "резерв: {node} · {tag}",
+    "plan.group.reserve.desc": (
+        "резервный сервер: клиенты сами уйдут на него, если основной заблокируют"
+    ),
+    "xui_reserve.title": "Резервный сервер",
+    "xui_reserve.ask": (
+        "Если основной сервер заблокируют, клиенты Happ сами перейдут на резервный. Резерв — "
+        "другой сервер этой панели 3x-ui (нода). Выберите его или Esc, если резерва нет."
+    ),
+    "xui_reserve.option": "{node} · {tag} · порт {port}",
+    "xui_reserve.skip": "без резерва",
+    "xui_reserve.none": "Без резерва",
     "plan.domain.label": "Домен для {node}",
     "plan.domain.hint": "A-запись домена должна указывать на {ip}",
     "plan.domain.hint.no_ip": "A-запись домена должна указывать на IP ноды",
@@ -1352,6 +1390,7 @@ TEXT: dict[str, str] = {
     "area.server": "Конфиг сервера",
     "area.subscription": "Подписка",
     "area.watch": "Наблюдение",
+    "area.reserve": "Резервный сервер",
     "area.other": "Другое",
     "where.nodes": "{n:нода|ноды|нод}",
     "where.more": "и ещё {n}",

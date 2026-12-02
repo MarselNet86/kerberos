@@ -37,6 +37,7 @@ SECONDS = {
     "fail2ban.sshd": 60, "hostkeys.regenerate": 20, "ssh.port": 45, "ssh.panel_only": 30,
     "mptcp.guard": 10, "node_api.panel_only": 40, "ports.drop": 10, "cdn.edge_only": 20,
     "watch.install": 40, "panel.portal": 120, "xui.panel_hide": 60, "xui.xray_template": 20,
+    "xui.reserve": 30,
 }  # fmt: skip
 OTHER_SECONDS = 10  # changes in the panel: a request or two
 
@@ -172,6 +173,22 @@ def ask_missing_domains(app: App, session: Session, items: list[PlanItem]) -> No
             return
 
 
+def reserve_row(items: list[PlanItem]) -> Optional[PlanItem]:
+    """K37: the row of the 3x-ui reserve, when another node of the panel can stand in."""
+    return next((i for i in items if i.fix_id == "xui.reserve" and not i.blocked
+                 and i.params.get("candidates")), None)  # fmt: skip
+
+
+def ask_reserve(app: App, session: Session, items: list[PlanItem]) -> None:
+    """K37: after the domain, the start screen asks the reserve server by itself, once;
+    Esc goes on without one, and `r` asks again later."""
+    from kerberos.screens import fix
+
+    item = reserve_row(items)
+    if item is not None and item.params.get("reserve") is None:
+        fix.choose_xui_reserve(app, session, item, asked=True)
+
+
 def step_start(app: App, session: Session) -> Any:
     """§6 S6 in «Исправление» (K32): one button for everything marked by default."""
     from kerberos.screens import fix
@@ -201,6 +218,8 @@ def step_start(app: App, session: Session) -> Any:
             return None
         if hotkey(key) == "d":
             return "domain"
+        if hotkey(key) == "r" and reserve_row(items) is not None:
+            return "reserve"
         if hotkey(key) == "s":
             show_full_report(app, session.data["run"]["runId"], t("start.title"))
         return None
@@ -217,9 +236,13 @@ def step_start(app: App, session: Session) -> Any:
     if not session.data.get("domains_asked"):
         session.data["domains_asked"] = True
         ask_missing_domains(app, session, items)
-    keys = (("Enter", t("start.keys.go")), ("Esc", t("start.keys.detail")),
-            ("d", t("start.keys.domain")), (t("keys.space"), t("start.keys.warnings")),
-            ("s", t("keys.full_report")), ("?", t("keys.help")))  # fmt: skip
+        ask_reserve(app, session, items)
+    keys: tuple = (("Enter", t("start.keys.go")), ("Esc", t("start.keys.detail")),
+                   ("d", t("start.keys.domain")))  # fmt: skip
+    if reserve_row(items) is not None:
+        keys += (("r", t("keys.reserve")),)
+    keys += ((t("keys.space"), t("start.keys.warnings")), ("s", t("keys.full_report")),
+             ("?", t("keys.help")))  # fmt: skip
     while True:
         app.screen_help = t("help.start")
         try:
@@ -231,6 +254,13 @@ def step_start(app: App, session: Session) -> Any:
             fix.follow_xui_routing(items)
             session.data["one_button"] = True
             return NEXT
+        if result == "reserve":
+            from kerberos.screens import fix as fix_screen
+
+            item = reserve_row(items)
+            if item is not None:
+                fix_screen.choose_xui_reserve(app, session, item)
+            continue
         if result == "domain":
             for item in items:
                 if (item.fix_id == "self_steal" and not item.blocked

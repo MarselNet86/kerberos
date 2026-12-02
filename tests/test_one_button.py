@@ -120,7 +120,9 @@ def test_the_end_lists_the_steps_left_with_lines_to_copy():
     app, term = xui_fix(TO_START + GO + PANEL + OUT)
     app.run("fix")
     end = flat(titled(term, "done.title")[-1])
-    assert t("final.block.todo", n=2) in end
+    # K37: the demo server has no second server to stand in: adding one is the person's.
+    assert t("final.block.todo", n=3) in end
+    assert t("check.xui.reserve_missing.manual")[1:40] in end
     assert f"A {t('todo.your_domain')} → {XUI_IP}" in end, "the record for the domain"
     assert "kerberos fix" in end, "and the command to run again"
     # K33: KERBEROS turns the routing on itself; the line to paste is left only to panels
