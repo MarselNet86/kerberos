@@ -26,7 +26,7 @@ from typing import Any, Callable, Optional
 
 from kerberos.fixes.panel_changes import diff_text
 from kerberos.fixes.xui_routing import (
-    PROFILE,
+    is_kerberos,
     json_rules,
     parse_json_rules,
     parse_routing,
@@ -57,9 +57,10 @@ def may_read(version: str) -> bool:
 
 
 def own_profile(routing: dict) -> bool:
-    """The person keeps a routing profile of their own there: replacing it is their call."""
+    """The person keeps a routing profile of their own there: replacing it is their call.
+    KERBEROS's own of before K36 is not theirs: it is brought up to date (K36)."""
     text = str(routing.get("rules") or "").strip()
-    return bool(text) and parse_routing(text) != PROFILE
+    return bool(text) and not is_kerberos(parse_routing(text))
 
 
 def wanted(fix_id: str, view: dict) -> tuple[dict, Optional[str]]:
@@ -70,9 +71,13 @@ def wanted(fix_id: str, view: dict) -> tuple[dict, Optional[str]]:
             return {}, "xui_settings_old"
         link = routing_link()
         changes: dict = {"subEnableRouting": True, "subRoutingRules": link}
-        # Incy takes a routing link of any scheme (#6062 of 3x-ui); one of its own stays.
-        if "subIncyRoutingRules" in view and not str(view["subIncyRoutingRules"] or "").strip():
+        # Incy takes a routing link of any scheme (#6062 of 3x-ui); one of its own stays,
+        # and one KERBEROS wrote before K36 gets the new link, switched on or off as it is.
+        incy = str(view.get("subIncyRoutingRules") or "").strip()
+        if "subIncyRoutingRules" in view and not incy:
             changes.update(subIncyEnableRouting=True, subIncyRoutingRules=link)
+        elif incy and incy != link and is_kerberos(parse_routing(incy)):
+            changes["subIncyRoutingRules"] = link
         return changes, None
     if fix_id == SUB_JSON:
         if "subJsonRules" not in view:

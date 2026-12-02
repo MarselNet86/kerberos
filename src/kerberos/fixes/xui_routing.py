@@ -20,6 +20,8 @@ import json
 import re
 from typing import Any, Optional, Union
 
+from kerberos import templates
+
 PREFIXES = ("happ://routing/onadd/", "happ://routing/add/")
 REMOTE = "remote"
 RU_SITES = ("geosite:category-ru", "geosite:ru")
@@ -29,28 +31,44 @@ VERSION = re.compile(r"^(\d+)\.")
 # The routing of the KERBEROS templates (§10.9) in the words of Happ: Russian sites and
 # addresses directly, the rest through the proxy, MAX blocked. The field names are the ones
 # 3x-ui itself reads from such a profile (internal/sub/json_routing.go).
+RU_DIRECT_SITES = ["geosite:category-ru", "geosite:private"]
 PROFILE = {
     "Name": "KERBEROS",
     "GlobalProxy": "true",
     "DomainStrategy": "IPIfNonMatch",
-    "DirectSites": ["geosite:category-ru", "geosite:private"],
+    # K36: and the sites checking the IP, so an app asking them sees no server address.
+    "DirectSites": [*RU_DIRECT_SITES, *templates.ipcheck_sites()],
     "DirectIp": ["geoip:ru", "geoip:private"],
     "ProxySites": [],
     "ProxyIp": [],
     "BlockSites": ["domain:max.ru", "domain:oneme.ru"],
     "BlockIp": [],
 }
+# The profile KERBEROS wrote before K36: its own, not the person's, and brought up to date.
+BEFORE_K36 = {**PROFILE, "DirectSites": list(RU_DIRECT_SITES)}
 
 
 def json_rules() -> list[dict]:
     """K35: PROFILE as Xray rules for `subJsonRules` of the JSON subscription, whose own
     client template has the outbounds `direct`, `block` and `proxy`: MAX blocked first,
-    then Russian sites and addresses directly."""
+    then Russian sites and addresses directly; K36: then the sites checking the IP, a rule
+    of their own, so rules written before K36 only get it added."""
     return [
         {"type": "field", "outboundTag": "block", "domain": list(PROFILE["BlockSites"])},
-        {"type": "field", "outboundTag": "direct", "domain": list(PROFILE["DirectSites"])},
+        {"type": "field", "outboundTag": "direct", "domain": list(RU_DIRECT_SITES)},
         {"type": "field", "outboundTag": "direct", "ip": list(PROFILE["DirectIp"])},
+        {"type": "field", "outboundTag": "direct", "domain": templates.ipcheck_sites()},
     ]
+
+
+def is_kerberos(profile: Any) -> bool:
+    """A Happ profile KERBEROS wrote, of now or of before K36."""
+    return profile in (PROFILE, BEFORE_K36)
+
+
+def profile_ipcheck_direct(profile: dict) -> bool:
+    """K36: every site checking the IP goes directly in a Happ profile."""
+    return set(templates.ipcheck_sites()) <= set(_strings(profile.get("DirectSites")))
 
 
 def parse_json_rules(text: str) -> Optional[list]:
