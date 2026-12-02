@@ -677,6 +677,21 @@ def xui_sub_ipcheck(data: CheckInput) -> list[Finding]:
                     fix_id="xui.sub_routing" if routing.get("writable") else None)]  # fmt: skip
 
 
+@check("xui.reserve_missing", "reserves", "medium", "xui.reserve", "fix", panels=("3x-ui",))
+def xui_reserve_missing(data: CheckInput) -> list[Finding]:
+    """K37: no reserve stands in for this 3x-ui server: a balancer of the subscription that
+    joins its VLESS Reality inbound and an inbound of another node of the panel. KERBEROS
+    adds one where it writes the settings (v3.2+) and has balancers (v3.7+) and another node
+    can stand in; else the finding is the person's: a second server as a node."""
+    reserve = (data.snapshot.panel_info or {}).get("reserve")
+    if not reserve:
+        return []
+    fixable = reserve["writable"] and bool(reserve["candidates"]) and not reserve["done"]
+    evidence = {"candidates": len(reserve["candidates"]), "balancers": reserve["supported"]}
+    return [finding("xui.reserve_missing", "panel", reserve["done"], evidence,
+                    fix_id="xui.reserve" if fixable else None)]  # fmt: skip
+
+
 @check("xui.ping_type", "scanning", "medium", "xui.ping_type", "fix", panels=("3x-ui",))
 def xui_ping_type(data: CheckInput) -> list[Finding]:
     """K33: Happ measures the delay with direct pings to the server's IP. 3x-ui sends it a

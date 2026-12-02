@@ -40,7 +40,8 @@ XUI_ONLY = {
     "xui.sub_json_ru",
     "xui.xray_block",
     "xui.xray_stats",
-}  # §7.6, K31, K33, K34, K35
+    "xui.reserve_missing",
+}  # §7.6, K31, K33, K34, K35, K37
 # K17: findings only on nodes with renewals on :80 or the site of KERBEROS; the demo fleet has
 # neither, so its score (38 → 77, §12.4) stays. Covered in test_renewal_checks.py.
 RENEWALS = {"acme.port80", "acme.stop_hook"}

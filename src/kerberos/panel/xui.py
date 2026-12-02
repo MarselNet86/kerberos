@@ -47,6 +47,13 @@ RESTART_WAIT = 5
 # K35: the Xray template moved under the API in v3.3; v2.4-v3.2 keep it at panel/xray/.
 XRAY_PREFIXES = ("panel/api/xray/", "panel/xray/")
 RESTART_XRAY = "panel/api/server/restartXrayService"
+# K37: the reserve of a multi-node panel (v3.7+: subscription balancers; shared clients v3.1+,
+# their bulk attach v3.2+; nodes v3.0+), checked against the sources of v3.7 to v3.12.
+NODES = "panel/api/nodes/list"
+CLIENTS = "panel/api/clients/list"
+BULK_ATTACH = "panel/api/clients/bulkAttach"
+BULK_DETACH = "panel/api/clients/bulkDetach"
+BALANCERS = "panel/api/sub-balancers"
 
 
 class SettingsTooOld(Exception):
@@ -116,7 +123,8 @@ class XuiClient:
         elif form is not None:
             # K35: the Xray template is read with PostForm, as the panel's own page sends it.
             headers["content-type"] = "application/x-www-form-urlencoded"
-            data = urlencode(form).encode("ascii")
+            # A list goes as repeated keys: the balancers read inboundIds with PostFormArray.
+            data = urlencode(form, doseq=True).encode("ascii")
         operation = f"{method} /{path}"
         self.calls.append((method, "/" + path))
         attempt = 0
@@ -188,6 +196,57 @@ class XuiClient:
 
     def inbound(self, ident: int) -> dict:
         return xui_model.inbound(self.request("GET", INBOUND.format(id=ident)))
+
+    def node_inbounds(self) -> list[dict]:
+        """K37: inbounds the panel runs on its other nodes (`nodeId`), the reserve's."""
+        raw = self.request("GET", INBOUNDS)
+        if not isinstance(raw, list):
+            raise PanelError("bad_response", operation=f"GET /{INBOUNDS}", detail="not a list")
+        return [xui_model.inbound(item) for item in raw if item_node(item)]
+
+    def nodes(self) -> list[dict]:
+        """K37: the other servers of this panel: {id, name, address, status}."""
+        raw = self.request("GET", NODES)
+        if not isinstance(raw, list):
+            raise PanelError("bad_response", operation=f"GET /{NODES}", detail="not a list")
+        return [xui_model.node(item) for item in raw]
+
+    def clients(self) -> list[dict]:
+        """K37: the shared clients (v3.1+): {email, subId, inboundIds}. Their emails are the
+        users' own: KERBEROS keeps them out of run.json, the log and the report."""
+        raw = self.request("GET", CLIENTS)
+        if not isinstance(raw, list):
+            raise PanelError("bad_response", operation=f"GET /{CLIENTS}", detail="not a list")
+        return [xui_model.client(item) for item in raw]
+
+    def bulk_attach(self, emails: list[str], inbound_ids: list[int]) -> None:
+        self.request("POST", BULK_ATTACH, {"emails": emails, "inboundIds": inbound_ids})
+
+    def bulk_detach(self, emails: list[str], inbound_ids: list[int]) -> None:
+        self.request("POST", BULK_DETACH, {"emails": emails, "inboundIds": inbound_ids})
+
+    def balancers(self) -> Optional[list[dict]]:
+        """K37: the subscription balancers; None: the panel has none (before v3.7)."""
+        try:
+            raw = self.request("GET", BALANCERS)
+        except PanelError as exc:
+            if exc.status == 404:
+                return None
+            raise
+        if not isinstance(raw, list):
+            raise PanelError("bad_response", operation=f"GET /{BALANCERS}", detail="not a list")
+        return [xui_model.balancer(item) for item in raw]
+
+    def create_balancer(self, fields: dict) -> dict:
+        """A form, as the panel's page sends it: `inboundIds` repeated, `memberWeights` one
+        field holding a JSON object (v3.8+; v3.7 leaves it out)."""
+        form = {key: value for key, value in fields.items() if key != "memberWeights"}
+        if fields.get("memberWeights"):
+            form["memberWeights"] = json.dumps(fields["memberWeights"])
+        return xui_model.balancer(self.request("POST", BALANCERS, form=form))
+
+    def delete_balancer(self, ident: int) -> None:
+        self.request("POST", f"{BALANCERS}/{ident}/del")
 
     def update_inbound(self, ident: int, stream: dict) -> dict:
         """New streamSettings for one inbound, read fresh first; every other field as it is.
@@ -329,8 +388,28 @@ class XuiClient:
             read = self.subscription_settings(location.version)
             info["routing"] = with_settings(info["routing"], read)
         info["xray"] = self.xray_summary(xui_model.is_v3(location.version, info["csrf"]))
-        return xui_model.snapshot(location.version, self.inbounds(), address, name,
+        inbounds = self.inbounds()
+        info["reserve"] = self.reserve_summary(inbounds, (info.get("routing") or {}))
+        return xui_model.snapshot(location.version, inbounds, address, name,
                                   info, location.panel_domain, self.online())  # fmt: skip
+
+    def reserve_summary(self, inbounds: list[dict], routing: dict) -> Optional[dict]:
+        """K37: what the reserve check and plan need, read only. A panel without nodes or
+        balancers (before v3.0, v3.7) answers 404: none of them."""
+        from kerberos.fixes.xui_reserve import summary
+
+        def read(method: Any) -> Any:
+            try:
+                return method()
+            except PanelError as exc:
+                if exc.status == 404:
+                    return None
+                raise
+
+        nodes = read(self.nodes) or []
+        node_inbounds = self.node_inbounds() if nodes else []
+        balancers = read(self.balancers)
+        return summary(inbounds, node_inbounds, nodes, balancers, bool(routing.get("writable")))
 
     def xray_summary(self, writable: bool) -> Optional[dict]:
         """K35: what the checks need of the Xray template; None: the panel did not give it.

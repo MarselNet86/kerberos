@@ -46,7 +46,9 @@ def label(app: App, run: dict, change: dict) -> str:
         ports=ports,
         port=change["params"].get("port", ""),
         domain=change["params"].get("domain", ""),
-        reserve=(node_of(run, f"node:{change['params'].get('reserve')}") or {}).get("name", ""),
+        # The 3x-ui reserve keeps the name of its node (K37); a Remnawave pair, the uuid.
+        reserve=change["params"].get("reserveNode")
+        or (node_of(run, f"node:{change['params'].get('reserve')}") or {}).get("name", ""),
         profile=change["params"].get("profile", ""),
     )
     return f"{app.mask(name)}: {app.mask(text)}"

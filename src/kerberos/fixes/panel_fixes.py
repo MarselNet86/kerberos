@@ -32,6 +32,7 @@ PANEL_ITEMS = {
     "xui.ping_type",
     "xui.sub_json",
     "xui.xray_template",
+    "xui.reserve",
 }
 PING_TYPE = "proxy-head"
 
@@ -160,6 +161,7 @@ class PanelFixes:
             "xui.ping_type": self.xui_subscription,
             "xui.sub_json": self.xui_subscription,
             "xui.xray_template": self.xui_xray,
+            "xui.reserve": self.xui_reserve,
         }[item.fix_id]
         self.engine.event("backup", item, "running")
         self.current = None
@@ -304,6 +306,29 @@ class PanelFixes:
         version = self.session.snapshot.version if self.session.snapshot else ""
         xui_xray.write(self.client, change, self.engine.store, self.engine.run["runId"],
                        self.engine.save, restart=not xui_xray.restarts_itself(version))  # fmt: skip
+        return change
+
+    def xui_reserve(self, item: Any) -> Change:
+        """K37: the reserve server of 3x-ui — its clients, the JSON subscription for Happ, a
+        balancer of the subscription (§7.6 «Резерв»)."""
+        from kerberos.fixes import subscription, xui_reserve
+
+        params = {key: item.params.get(key) for key in ("mains", "reserve", "reserveNode",
+                                                         "reserveTag")}  # fmt: skip
+        if params["reserve"] is None:
+            raise Refused("need_reserve")
+        change = self.change("xui.reserve", item.target, params)
+        name = f"xui-reserve-{change['changeId'][:8]}"
+        rng = random.Random("probe") if self.env.demo else random.SystemRandom()
+
+        def keep(part: str, value: Any) -> str:
+            return save_snapshot(self.engine.store, self.engine.run["runId"],
+                                 f"{name}-{part}", value)  # fmt: skip
+
+        refusal = xui_reserve.write(self.client, change, self.engine.save, keep,
+                                    subscription.new_probe(rng))  # fmt: skip
+        if refusal:
+            raise Refused(refusal)
         return change
 
     def reserve(self, item: Any) -> Change:
@@ -470,6 +495,10 @@ class PanelFixes:
                 from kerberos.fixes import xui_subscription
 
                 return xui_subscription.matches(self.client, change)
+            if item.fix_id == "xui.reserve":
+                from kerberos.fixes import xui_reserve
+
+                return xui_reserve.matches(self.client, change)
             if item.fix_id == "xui.xray_template":
                 from kerberos.fixes import xui_xray
 

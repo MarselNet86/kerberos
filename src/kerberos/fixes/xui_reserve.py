@@ -1,0 +1,255 @@
+"""The reserve of a 3x-ui server (tech.md §7.6 «Резерв», K37).
+
+When the main server is blocked, the client goes over to the reserve by itself. 3x-ui v3.7+
+gives the JSON subscription a balancer of the inbounds it selects
+(internal/sub/json_service.go buildBalancerConfig): their proxy outbounds, a probe of each
+(burstObservatory, for leastLoad and leastPing) and the first member as the fallback. The
+reserve is another node of the same multi-node panel: one shared client record (one subId)
+is attached to the main inbound and to the reserve's, so both reach the same subscription.
+
+KERBEROS attaches the clients of the main inbounds to the reserve inbound, makes the JSON
+subscription what Happ gets on the plain URL (the auto-detection with a regex that matches
+Happ, with the probe of this panel, K26, and the rules of the KERBEROS profile, K35), and adds
+the balancer «KERBEROS авто»: leastLoad with the reserve weighing more, so the main goes
+first and the reserve takes over when the probe of the main fails (a lower weight is picked
+more often: 3x-ui's own help, `weightsHelp`). Before v3.8 the panel keeps no weights.
+
+The emails of the clients are the users' own: they live in a snapshot file (0600), never in
+run.json.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from typing import Any, Callable, Optional
+
+from kerberos.fixes.panel_changes import diff_text, load_snapshot
+from kerberos.fixes.xui_routing import json_rules, parse_json_rules
+from kerberos.fixes.xui_subscription import norm, same, truthy
+
+FIX = "xui.reserve"
+REMARK = "KERBEROS авто"
+STRATEGY = "leastLoad"
+RESERVE_WEIGHT = 100.0  # the main weighs 1 (no entry): picked first while its probe passes
+HAPP_REGEX = r"(?i)\bhapp\b"  # the matcher 3x-ui itself uses for Happ (internal/sub/happ.go)
+HAPP_AGENT = "Happ/3.0.0"
+SETTING_KEYS = ("subJsonEnable", "subJsonAutoDetect", "subJsonUserAgentRegex",
+                "subJsonObservatory", "subJsonRules", "subJsonRoutingRules")  # fmt: skip
+
+
+def kind(item: dict) -> tuple:
+    stream = item.get("streamSettings") or {}
+    return (item.get("protocol"), stream.get("network") or "tcp", stream.get("security") or "")
+
+
+def has_clients(item: dict) -> bool:
+    return bool((item.get("settings") or {}).get("clients"))
+
+
+def mains(inbounds: list[dict]) -> list[dict]:
+    """The inbounds of this server the reserve stands in for: running VLESS Reality ones with
+    clients (the ones «Свой домен» moves to the domain)."""
+    return [i for i in inbounds if i["enable"] and kind(i)[0] == "vless"
+            and kind(i)[2] == "reality" and has_clients(i)]  # fmt: skip
+
+
+def candidates(main: list[dict], node_inbounds: list[dict], nodes: list[dict]) -> list[dict]:
+    """Inbounds of the other nodes that can stand in for the main: running, of the same
+    protocol, transport and security, so the clients' flow fits them as it is."""
+    if not main:
+        return []
+    names = {n["id"]: n for n in nodes}
+    found = []
+    for item in node_inbounds:
+        node = names.get((item.get("raw") or {}).get("nodeId"))
+        if not item["enable"] or kind(item) != kind(main[0]) or node is None:
+            continue
+        found.append({"id": item["id"], "tag": item["tag"], "port": item["port"],
+                      "node": node["name"], "nodeId": node["id"],
+                      "address": node["address"]})  # fmt: skip
+    return found
+
+
+def has_reserve(balancers: Optional[list[dict]], main_ids: list[int],
+                node_ids: list[int]) -> bool:  # fmt: skip
+    """An enabled balancer already joins a main inbound and an inbound of another node."""
+    for row in balancers or []:
+        ids = set(row["inboundIds"])
+        if row["enabled"] and ids & set(main_ids) and ids & set(node_ids):
+            return True
+    return False
+
+
+def summary(inbounds: list[dict], node_inbounds: list[dict], nodes: list[dict],
+            balancers: Optional[list[dict]], writable: bool) -> Optional[dict]:  # fmt: skip
+    """What the check and the plan need; None: no main inbound to stand in for."""
+    main = mains(inbounds)
+    if not main:
+        return None
+    return {
+        "supported": balancers is not None,  # v3.7+
+        "writable": writable and balancers is not None,
+        "mains": [i["id"] for i in main],
+        "candidates": candidates(main, node_inbounds, nodes),
+        "done": has_reserve(
+            balancers, [i["id"] for i in main], [i["id"] for i in node_inbounds]
+        ),  # fmt: skip
+    }
+
+
+# -- the settings of the JSON subscription -----------------------------------------
+def matches_happ(regex: str) -> bool:
+    try:
+        return re.search(regex, HAPP_AGENT) is not None
+    except re.error:
+        return False
+
+
+def wanted_settings(view: dict, probe: dict) -> dict:
+    """What the settings get; what the person set of their own stays: a regex is joined,
+    their probe and their JSON routing profile are kept."""
+    changes: dict = {}
+    if not truthy(view.get("subJsonEnable")):
+        changes["subJsonEnable"] = True
+    if not truthy(view.get("subJsonAutoDetect")):
+        changes["subJsonAutoDetect"] = True
+    regex = str(view.get("subJsonUserAgentRegex") or "").strip()
+    if not regex:
+        changes["subJsonUserAgentRegex"] = HAPP_REGEX
+    elif not matches_happ(regex):
+        changes["subJsonUserAgentRegex"] = f"(?:{regex})|(?i:\\bhapp\\b)"
+    if "subJsonObservatory" in view and not str(view.get("subJsonObservatory") or "").strip():
+        changes["subJsonObservatory"] = json.dumps(
+            {"destination": probe["destination"], "interval": probe["interval"]}
+        )
+    if not str(view.get("subJsonRoutingRules") or "").strip() and "subJsonRules" in view:
+        rules = parse_json_rules(str(view.get("subJsonRules") or ""))
+        if rules is not None:
+            new = rules + [r for r in json_rules() if r not in rules]
+            if new != rules:
+                changes["subJsonRules"] = json.dumps(new, ensure_ascii=False)
+    return changes
+
+
+# -- the change ----------------------------------------------------------------------
+def emails_to_attach(clients: list[dict], main_ids: list[int], reserve: int) -> list[str]:
+    return [c["email"] for c in clients if set(c["inboundIds"]) & set(main_ids)
+            and reserve not in c["inboundIds"]]  # fmt: skip
+
+
+def balancer_fields(main_ids: list[int], reserve: int) -> dict:
+    return {"remark": REMARK, "strategy": STRATEGY, "inboundIds": [*main_ids, reserve],
+            "memberWeights": {str(reserve): RESERVE_WEIGHT}, "sortOrder": 1,
+            "enabled": "true"}  # fmt: skip
+
+
+def write(client: Any, change: dict, save: Callable[[], None],
+          keep: Callable[[str, Any], str], probe: dict) -> Optional[str]:  # fmt: skip
+    """Clients, settings, balancer, each journalled before it is written: a write cut short
+    is undone from what the journal holds. None: written; else why nothing (more) was."""
+    from kerberos.panel.xui import SettingsTooOld
+
+    params = change["params"]
+    reserve, main_ids = params["reserve"], params["mains"]
+    try:
+        view = client.settings()
+    except SettingsTooOld:
+        return "xui_settings_old"
+    here = {i["id"]: i for i in client.inbounds()}
+    there = {i["id"]: i for i in client.node_inbounds()}
+    target = there.get(reserve)
+    if (
+        target is None
+        or not target["enable"]
+        or any(
+            i not in here or not here[i]["enable"] or kind(here[i]) != kind(target)
+            for i in main_ids
+        )
+    ):
+        return "changed_in_panel"
+    details = change["details"]
+    emails = emails_to_attach(client.clients(), main_ids, reserve)
+    details["attached"] = len(emails)
+    details["attachedPath"] = keep("attached", emails)
+    save()
+    if emails:
+        client.bulk_attach(emails, [reserve])
+    changes = wanted_settings(view, probe)
+    old = {key: view.get(key) for key in changes}
+    details["old"], details["written"] = old, changes
+    details["before"] = keep("settings", old)
+    save()
+    if changes:
+        client.update_settings(changes)
+        client.restart_panel()
+    fields = balancer_fields(main_ids, reserve)
+    details["balancerFields"] = {k: v for k, v in fields.items() if k != "enabled"}
+    save()
+    row = client.create_balancer(fields)
+    details["balancer"] = row["id"]
+    save()
+    return None
+
+
+def matches(client: Any, change: dict) -> bool:
+    """The recheck: the balancer joins the main and the reserve, the settings are as
+    written, the clients KERBEROS attached are on the reserve inbound."""
+    details = change["details"]
+    params = change["params"]
+    rows = {b["id"]: b for b in client.balancers() or []}
+    row = rows.get(details.get("balancer"))
+    if row is None or not row["enabled"]:
+        return False
+    if not {*params["mains"], params["reserve"]} <= set(row["inboundIds"]):
+        return False
+    written = details.get("written") or {}
+    if written and not same(written, client.settings()):
+        return False
+    emails = set(load_snapshot(details.get("attachedPath")) or [])
+    on = {c["email"] for c in client.clients() if params["reserve"] in c["inboundIds"]}
+    return emails <= on
+
+
+def undo(client: Any, change: dict,
+         ask: Optional[Callable[[str], bool]] = None) -> Optional[str]:  # fmt: skip
+    """Only what KERBEROS made goes back: its balancer, the clients it attached, the old
+    values of the settings it wrote. A balancer or settings edited since: diff, question."""
+    from kerberos.panel.xui import SettingsTooOld
+
+    details, params = change["details"], change["params"]
+    ident = details.get("balancer")
+    if ident is not None:
+        row = next((b for b in client.balancers() or [] if b["id"] == ident), None)
+        if row is not None:
+            fields = details.get("balancerFields") or {}
+            now = {"remark": row["remark"], "strategy": row["strategy"],
+                   "inboundIds": row["inboundIds"]}  # fmt: skip
+            then = {k: fields.get(k) for k in now}
+            if now != then and (ask is None or not ask(diff_text(then, now))):
+                return "changed_in_panel"
+            client.delete_balancer(ident)
+    emails = load_snapshot(details.get("attachedPath")) or []
+    if emails:
+        on = {c["email"] for c in client.clients() if params["reserve"] in c["inboundIds"]}
+        back = [e for e in emails if e in on]
+        if back:
+            client.bulk_detach(back, [params["reserve"]])
+    old, written = details.get("old") or {}, details.get("written") or {}
+    if old:
+        try:
+            view = client.settings()
+        except SettingsTooOld:
+            return "xui_settings_old"
+        now_values = {key: view.get(key) for key in old}
+        if not same(old, now_values):
+            if not same(written, now_values) and (
+                ask is None or not ask(diff_text(written, now_values))
+            ):
+                return "changed_in_panel"
+            client.update_settings(old)
+            client.restart_panel()
+    return None
+
+
+__all__ = ["FIX", "REMARK", "candidates", "matches", "norm", "summary", "undo", "write"]

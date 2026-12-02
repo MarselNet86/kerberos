@@ -39,6 +39,7 @@ PANEL_FIXES = {
     "xui.ping_type",
     "xui.sub_json",
     "xui.xray_template",
+    "xui.reserve",
 }
 
 
@@ -147,6 +148,10 @@ def undo(client: PanelClient, change: dict,
             from kerberos.fixes import xui_xray
 
             return xui_xray.undo(client, change, ask)
+        if fix_id == "xui.reserve":
+            from kerberos.fixes import xui_reserve
+
+            return xui_reserve.undo(client, change, ask)
         if fix_id == "xhttp.uplink_get":
             return undo_uplink(client, change)
         if fix_id == "xhttp.padding":
