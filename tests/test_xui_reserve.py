@@ -26,6 +26,7 @@ SPARE = 10  # the reserve inbound, on the node
 HAPP = "Happ/3.0.0"
 PICK = ["enter"]  # the reserve question: the first server offered
 SKIP = ["esc"]  # the reserve question: without a reserve
+ASKED = TO_START[:-1]  # up to the reserve question: the domain is skipped
 
 
 def with_node(panel, enable=True):
@@ -184,7 +185,7 @@ CANDIDATE = {"id": SPARE, "tag": "n1-inbound-443", "port": 443, "node": "fi-1", 
     ({"supported": True, "writable": True, "mains": [1], "candidates": [CANDIDATE],
       "done": False}, False, "xui.reserve"),
     ({"supported": True, "writable": True, "mains": [1], "candidates": [], "done": False},
-     False, None),
+     False, "xui.reserve"),
     ({"supported": False, "writable": False, "mains": [1], "candidates": [CANDIDATE],
       "done": False}, False, None),
     ({"supported": True, "writable": False, "mains": [1], "candidates": [CANDIDATE],
@@ -204,7 +205,7 @@ def test_no_main_inbound_no_finding():
 
 # -- the whole flow on the 3x-ui demo -------------------------------------------------------
 def test_one_button_with_a_reserve_and_rollback_takes_only_its_own():
-    app, term = reserve_app(TO_START + PICK + GO + PANEL + OUT)
+    app, term = reserve_app(ASKED + PICK + GO + PANEL + OUT)
     panel = app.env.xui_transport
     panel.start_sub()
     assert app.run("fix") == EXIT_OK
@@ -239,7 +240,7 @@ def test_one_button_with_a_reserve_and_rollback_takes_only_its_own():
 
 
 def test_without_a_reserve_nothing_of_k37_is_written():
-    app, term = reserve_app(TO_START + SKIP + GO + PANEL + OUT)
+    app, term = reserve_app(ASKED + SKIP + GO + PANEL + OUT)
     panel = app.env.xui_transport
     assert app.run("fix") == EXIT_OK
     assert panel.balancers == [] and on_reserve(panel) == set()
@@ -250,7 +251,7 @@ def test_without_a_reserve_nothing_of_k37_is_written():
 
 
 def test_r_on_the_start_screen_asks_again():
-    keys = TO_START + SKIP + ["r"] + PICK + GO + PANEL + OUT
+    keys = ASKED + SKIP + ["r"] + PICK + GO + PANEL + OUT
     app, _term = reserve_app(keys)
     assert app.run("fix") == EXIT_OK
     assert len(app.env.xui_transport.balancers) == 1
@@ -259,7 +260,7 @@ def test_r_on_the_start_screen_asks_again():
 def test_the_second_run_plans_nothing_of_k37():
     from kerberos.fixes.plan import build_plan
 
-    app, _term = reserve_app(TO_START + PICK + GO + PANEL + OUT)
+    app, _term = reserve_app(ASKED + PICK + GO + PANEL + OUT)
     assert app.run("fix") == EXIT_OK
     assert any(i.fix_id == "xui.reserve" for i in app.session.data["plan"])
     plan = build_plan(last_run(app)["findingsAfter"], app.session.data["input"], None, {})
@@ -267,7 +268,7 @@ def test_the_second_run_plans_nothing_of_k37():
 
 
 def test_a_failed_balancer_takes_the_clients_and_settings_back():
-    app, _term = reserve_app(TO_START + PICK + GO + PANEL + OUT)
+    app, _term = reserve_app(ASKED + PICK + GO + PANEL + OUT)
     panel = app.env.xui_transport
     panel.fail("POST", "panel/api/sub-balancers", 500)
     app.run("fix")
@@ -278,7 +279,7 @@ def test_a_failed_balancer_takes_the_clients_and_settings_back():
 
 
 def test_a_reserve_switched_off_since_the_plan_writes_nothing():
-    app, _term = reserve_app(TO_START + PICK + GO + PANEL + OUT)
+    app, _term = reserve_app(ASKED + PICK + GO + PANEL + OUT)
     panel = app.env.xui_transport
     write_template = panel._update_xray
 
@@ -295,7 +296,7 @@ def test_a_reserve_switched_off_since_the_plan_writes_nothing():
 
 
 def test_a_balancer_edited_since_is_asked_about():
-    app, _term = reserve_app(TO_START + PICK + GO + PANEL + OUT)
+    app, _term = reserve_app(ASKED + PICK + GO + PANEL + OUT)
     panel = app.env.xui_transport
     app.run("fix")
     panel.balancers[0]["remark"] = "my own"
@@ -310,14 +311,14 @@ def test_a_balancer_edited_since_is_asked_about():
 def test_r_in_the_plan_picks_the_reserve_of_its_row():
     from kerberos.screens.fix import plan_rows
 
-    probe, _term = reserve_app(TO_START + SKIP + ["esc", "q", "enter"])
+    probe, _term = reserve_app(ASKED + SKIP + ["esc", "q", "enter"])
     try:
         probe.run("fix")
     except Exception:  # noqa: BLE001 — only the plan of this run is wanted
         pass
     upper, _domains = plan_rows(probe.session.data["plan"], set())
     index = next(n for n, r in enumerate(upper) if r.kind == "group" and r.group == "reserve")
-    keys = TO_START + SKIP + ["esc", "home"] + ["down"] * index + ["r"] + PICK
+    keys = ASKED + SKIP + ["esc", "home"] + ["down"] * index + ["r"] + PICK
     keys += ["enter", "enter"] + PANEL + ["enter"]  # S7 → consent → accept; S8; S9
     app, term = reserve_app(keys)
     assert app.run("fix") == EXIT_OK
@@ -326,3 +327,140 @@ def test_r_in_the_plan_picks_the_reserve_of_its_row():
     assert any(t("plan.xui_reserve.ok", node="fi-1", tag="n1-inbound-443") in f
                for f in plan_frames), "then the reserve it got"  # fmt: skip
     assert len(app.env.xui_transport.balancers) == 1
+
+
+# -- a reserve that is not a node yet (K37, part 3) -----------------------------------------
+from helpers import seen, typed  # noqa: E402
+from hypothesis import given  # noqa: E402
+from hypothesis import strategies as st  # noqa: E402
+
+REMOTE = "https://198.51.100.20:2053/secret/"
+TOKEN = "node-sync-token-0123456789abcdef"
+ADD = ["enter"]  # the reserve question without nodes: «Добавить резервный сервер…» first
+
+
+def form(url=REMOTE, token=TOKEN):
+    return typed(url) + ["enter"] + typed(token) + ["enter"]
+
+
+def with_remote(panel, inbounds=None, tokens=(TOKEN,)):
+    """A second 3x-ui the panel can reach: its token and its VLESS Reality inbound."""
+    spare = raw_inbound(1, 443, "vless", reality_stream(), remark="reserve Reality")
+    for i, client in enumerate(panel.inbounds[0]["settings"]["clients"], 1):
+        client["subId"] = f"sub-{i}"
+    panel.remotes[REMOTE] = {"tokens": list(tokens),
+                             "inbounds": [spare] if inbounds is None else inbounds}  # fmt: skip
+    return panel
+
+
+def adding_app(keys, **remote):
+    app, term = xui_fix(keys)
+    with_remote(app.env.xui_transport, **remote)
+    return app, term
+
+
+@pytest.mark.parametrize("text, panel", [
+    (REMOTE, {"scheme": "https", "address": "198.51.100.20", "port": 2053, "basePath": "/secret/"}),
+    ("http://203.0.113.20:2053", {"scheme": "http", "address": "203.0.113.20", "port": 2053,
+                                  "basePath": "/"}),
+    ("https://vpn.example.com/a/b", {"scheme": "https", "address": "vpn.example.com",
+                                     "port": 443, "basePath": "/a/b/"}),
+    ("ftp://example.com/", None), ("example.com:2053", None), ("https://", None),
+    ("https://example.com:99999/", None),
+])  # fmt: skip
+def test_the_address_of_a_panel_is_read_as_its_owner_opens_it(text, panel):
+    assert xui_reserve.parse_panel_url(text) == panel
+
+
+@given(st.text())
+def test_any_text_is_read_without_an_error(text):
+    xui_reserve.parse_panel_url(text)
+
+
+def test_the_node_name_is_free_in_the_panel():
+    assert xui_reserve.node_name([]) == "kerberos-reserve"
+    assert xui_reserve.node_name(["kerberos-reserve", "kerberos-reserve-2"]) == "kerberos-reserve-3"
+
+
+def test_the_panel_adds_a_node_only_with_a_token_it_can_use():
+    panel = FakeXui(release=(3, 12))
+    panel.remotes[REMOTE] = {"tokens": [TOKEN], "inbounds": []}
+    client = signed_in(panel)
+    from kerberos.panel.errors import PanelError
+
+    base = {"name": "x", "scheme": "https", "address": "198.51.100.20", "port": 2053,
+            "basePath": "/secret/", "enable": True}  # fmt: skip
+    for token in ("", "wrong"):
+        with pytest.raises(PanelError):
+            client.add_node({**base, "apiToken": token})
+    with pytest.raises(PanelError):
+        client.add_node({**base, "address": "198.51.100.99", "apiToken": TOKEN})
+    node = client.add_node({**base, "apiToken": TOKEN})
+    assert node["name"] == "x" and [n["name"] for n in panel.nodes] == ["x"]
+    with pytest.raises(PanelError):
+        client.add_node({**base, "apiToken": TOKEN})  # the name is taken
+
+
+def test_one_button_adds_the_reserve_as_a_node_and_rollback_leaves_the_node():
+    app, term = adding_app(ASKED + ADD + form() + GO + PANEL + OUT)
+    panel = app.env.xui_transport
+    panel.start_sub()
+    assert app.run("fix") == EXIT_OK
+    [node] = panel.nodes
+    assert node["name"] == "kerberos-reserve" and node["address"] == "198.51.100.20"
+    [spare] = [i for i in panel.inbounds if i.get("nodeId") == node["id"]]
+    [row] = panel.balancers
+    assert row["inboundIds"] == [1, spare["id"]]
+    assert {c["email"] for c in spare["settings"]["clients"]} == {"demo-user-1", "demo-user-2",
+                                                                  "demo-user-3"}  # fmt: skip
+    assert any(t("task.reserve") in f for f in titled(term, "s8.title"))
+    run = last_run(app)
+    text = json.dumps(run)
+    assert TOKEN not in text and "demo-user" not in text, "no token, no emails in run.json"
+    assert not any(TOKEN in f for f in term.frames), "the token never shows"
+    [change] = [c for c in run["changes"] if c["fixId"] == "xui.reserve"]
+    assert change["details"]["node"] == node["id"]
+    assert change["params"]["newNode"]["address"] == "198.51.100.20"
+    app.env.terminal.feed(*ROLLBACK)
+    assert app.run("rollback") == EXIT_OK
+    assert panel.balancers == [] and not spare["settings"]["clients"]
+    assert panel.nodes == [node], "the node stays: 3x-ui would drop its inbounds with it"
+
+
+def test_kerberos_waits_for_the_panel_to_adopt_the_node_inbound():
+    app, _term = adding_app(ASKED + ADD + form() + GO + PANEL + OUT)
+    panel = app.env.xui_transport
+    panel.adopt_after = 3
+    assert app.run("fix") == EXIT_OK
+    assert len(panel.balancers) == 1
+
+
+def test_a_reserve_without_a_vless_reality_inbound_adds_nothing_but_the_node():
+    xhttp = raw_inbound(1, 8443, "vless", {"network": "xhttp", "security": "tls"})
+    app, term = adding_app(ASKED + ADD + form() + GO + PANEL + OUT, inbounds=[xhttp])
+    panel = app.env.xui_transport
+    app.run("fix")
+    [change] = [c for c in last_run(app)["changes"] if c["fixId"] == "xui.reserve"]
+    assert change["error"] == "no_reserve_inbound"
+    assert panel.balancers == [] and len(panel.nodes) == 1
+    assert panel._typed()["subJsonEnable"] is False, "nothing else is written"
+    assert seen(term, t("error.no_reserve_inbound")[:40])
+
+
+def test_a_token_the_reserve_refuses_writes_nothing():
+    app, _term = adding_app(ASKED + ADD + form(token="not-the-token") + GO + PANEL + OUT)
+    panel = app.env.xui_transport
+    app.run("fix")
+    [change] = [c for c in last_run(app)["changes"] if c["fixId"] == "xui.reserve"]
+    assert change["state"] in ("rolled_back", "failed") and change["error"]
+    assert panel.nodes == [] and panel.balancers == []
+    assert panel._typed()["subJsonEnable"] is False
+
+
+def test_esc_in_the_form_leaves_no_reserve_and_a_bad_address_is_said_under_the_field():
+    keys = ASKED + ADD + typed("not a url") + ["enter", "esc"] + GO + PANEL + OUT
+    app, term = adding_app(keys)
+    assert app.run("fix") == EXIT_OK
+    assert seen(term, t("xui_reserve.address.invalid"))
+    assert app.env.xui_transport.nodes == []
+    assert "xui.reserve" not in app.session.data.get("secrets", {})

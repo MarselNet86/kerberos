@@ -174,9 +174,8 @@ def ask_missing_domains(app: App, session: Session, items: list[PlanItem]) -> No
 
 
 def reserve_row(items: list[PlanItem]) -> Optional[PlanItem]:
-    """K37: the row of the 3x-ui reserve, when another node of the panel can stand in."""
-    return next((i for i in items if i.fix_id == "xui.reserve" and not i.blocked
-                 and i.params.get("candidates")), None)  # fmt: skip
+    """K37: the row of the 3x-ui reserve: a node of the panel, or a server added as one."""
+    return next((i for i in items if i.fix_id == "xui.reserve" and not i.blocked), None)
 
 
 def ask_reserve(app: App, session: Session, items: list[PlanItem]) -> None:
@@ -185,7 +184,7 @@ def ask_reserve(app: App, session: Session, items: list[PlanItem]) -> None:
     from kerberos.screens import fix
 
     item = reserve_row(items)
-    if item is not None and item.params.get("reserve") is None:
+    if item is not None and item.params.get("reserve") is None and not item.params.get("newNode"):
         fix.choose_xui_reserve(app, session, item, asked=True)
 
 
@@ -393,6 +392,9 @@ def todos(app: App, session: Session, run: dict, after: list) -> list[tuple[str,
                           [f"ssh-copy-id root@{ip}", again]))  # fmt: skip
         elif item.blocked and item.fix_id != "self_steal":
             found.append((f"{fix_label(app, item)}: {blocked_text(item)}", []))
+        elif item.fix_id == "xui.reserve" and not item.selected:
+            # K37: the reserve was skipped; the next run asks it again.
+            found.append((t("todo.xui_reserve"), [again]))
     names = {n.uuid: n.name for n in session.snapshot.nodes}
     for members in rows(after, names):
         first = members[0]

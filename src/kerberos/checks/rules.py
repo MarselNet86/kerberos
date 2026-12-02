@@ -681,12 +681,13 @@ def xui_sub_ipcheck(data: CheckInput) -> list[Finding]:
 def xui_reserve_missing(data: CheckInput) -> list[Finding]:
     """K37: no reserve stands in for this 3x-ui server: a balancer of the subscription that
     joins its VLESS Reality inbound and an inbound of another node of the panel. KERBEROS
-    adds one where it writes the settings (v3.2+) and has balancers (v3.7+) and another node
-    can stand in; else the finding is the person's: a second server as a node."""
+    adds one where it writes the settings (v3.2+) and has balancers (v3.7+): a node of the panel
+    that can stand in, or a server it adds as a node; else the finding is the person's."""
     reserve = (data.snapshot.panel_info or {}).get("reserve")
     if not reserve:
         return []
-    fixable = reserve["writable"] and bool(reserve["candidates"]) and not reserve["done"]
+    # K37: a reserve that is not a node yet is added as one, so a node is not needed first.
+    fixable = reserve["writable"] and not reserve["done"]
     evidence = {"candidates": len(reserve["candidates"]), "balancers": reserve["supported"]}
     return [finding("xui.reserve_missing", "panel", reserve["done"], evidence,
                     fix_id="xui.reserve" if fixable else None)]  # fmt: skip

@@ -40,7 +40,7 @@ from kerberos.state import State
 CHOOSE = ["down", "enter"]  # 3x-ui is the second panel of the demo server
 LOGIN = typed("admin") + ["enter"] + typed("pw") + ["enter"]
 TO_START = CHOOSE + LOGIN + ["enter"]  # the summary of S4, then the start screen (K32)
-TO_START += ["esc"]  # K37: it asks the domain first; no domain
+TO_START += ["esc", "esc"]  # K37: it asks the domain, then the reserve: none
 PANEL = ["enter"]  # S8: the person logged in at the panel's new link
 ONE_BUTTON = TO_START + ["enter"] + PANEL + ["enter"]
 # S7 by Esc: `a` marks the fingerprint too (a low risk is not marked by default), consent.
@@ -536,7 +536,7 @@ def test_a_second_fix_has_nothing_left_of_k34():
 
 
 def test_an_older_panel_gets_the_fingerprint_and_leaves_the_padding_to_the_person():
-    app, term = xui_app(EVERYTHING)
+    app, term = xui_app(TO_START[:-1] + EVERYTHING[len(TO_START) :])  # no reserve in v2 (K37)
     panel = app.env.xui_transport
     panel.version, panel.release = 2, (2, 6)
     app.env.host.on([XUI_BIN, "-v"], CommandResult(0, "2.6.7\n"))

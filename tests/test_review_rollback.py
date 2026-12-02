@@ -163,7 +163,7 @@ def test_old_port_closed_at_the_hoster_keeps_the_new_port():
 
 # 3x-ui (§7.6): KERBEROS reaches this server on 127.0.0.1 and cannot see the hoster's firewall.
 XUI_LOGIN = typed("admin") + ["enter"] + typed("pw") + ["enter"]
-XUI_PLAN = ["down", "enter"] + XUI_LOGIN + ["enter", "esc", "esc"]  # no domain (K37), S7 (K32)
+XUI_PLAN = ["down", "enter"] + XUI_LOGIN + ["enter", "esc", "esc", "esc"]  # no domain, reserve
 XUI_PORT = ["home", "down"]  # the group «Новый порт SSH» of S7 (K23)
 
 

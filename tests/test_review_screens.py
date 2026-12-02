@@ -57,7 +57,7 @@ TO_S6_CHECK = CHECK_S4_END + ["enter", "enter"]  # S4 summary, whois yes
 TO_PLAN = TO_S4_END + ["enter", "enter"] + ["enter", "enter", "esc", "esc"]  # no domain, S7
 LAUNCHER = "/opt/kerberos/kerberos"
 XUI_TO_PLAN = ["down", "enter"] + typed("admin") + ["enter"] + typed("pw") + ["enter"]
-XUI_TO_PLAN += ["enter", "esc", "esc"]  # S4 summary, no domain (K37), S7 (K32)
+XUI_TO_PLAN += ["enter", "esc", "esc", "esc"]  # S4 summary, no domain, no reserve (K37), S7
 XUI_STEAL = ["end"]  # the own domain of the server: the last row of S7 (K23)
 
 

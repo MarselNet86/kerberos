@@ -92,6 +92,8 @@ def warning_of(item: PlanItem, kind: str = "remnawave") -> Optional[str]:
     if item.fix_id == "panel.portal":
         return t("fix.portal.warning")
     if item.fix_id == "xui.reserve":
+        if item.params.get("newNode"):
+            return t("fix.xui_reserve.warning") + " " + t("fix.xui_reserve.warning.node")
         return t("fix.xui_reserve.warning")
     if item.fix_id == "xui.panel_hide":
         port = item.params.get("port")
@@ -506,7 +508,7 @@ def waits_for_input(item: PlanItem) -> bool:
     if item.fix_id == "panel.portal":
         return not item.params.get("login")
     if item.fix_id == "xui.reserve":
-        return item.params.get("reserve") is None
+        return item.params.get("reserve") is None and not item.params.get("newNode")
     return False
 
 
@@ -518,6 +520,7 @@ def choose_xui_reserve(app: App, session: Session, item: PlanItem, asked: bool =
     options = [(str(c["id"]), app.mask(t("xui_reserve.option", node=c["node"], tag=c["tag"],
                                          port=c["port"])), "")
                for c in item.params.get("candidates") or []]  # fmt: skip
+    options.append(("add", t("xui_reserve.add"), ""))
     options.append(("none", t("xui_reserve.none"), ""))
     menu = Menu(options)
 
@@ -528,15 +531,83 @@ def choose_xui_reserve(app: App, session: Session, item: PlanItem, asked: bool =
                  Hanging(t("xui_reserve.ask")), Text(""), menu)  # fmt: skip
     keys = (("↑↓", t("keys.select")), ("Enter", t("keys.next")),
             ("Esc", t("xui_reserve.skip" if asked else "keys.back")))  # fmt: skip
-    choice = app.interact(t("start.title" if asked else "plan.title"), body, keys, handle)
+    title = t("start.title" if asked else "plan.title")
+    choice = app.interact(title, body, keys, handle)
     if choice == "" and not asked:
         return
+    if choice == "add":
+        if ask_reserve_server(app, session, item, title):
+            return
+        choice = ""  # Esc in the form: no reserve, as before the question
     chosen = next((c for c in item.params.get("candidates") or []
                    if str(c["id"]) == choice), None)  # fmt: skip
     item.params["reserve"] = chosen["id"] if chosen else None
     item.params["reserveNode"] = chosen["node"] if chosen else None
     item.params["reserveTag"] = chosen["tag"] if chosen else None
+    item.params.pop("newNode", None)
+    session.data.get("secrets", {}).pop("xui.reserve", None)
     item.selected = chosen is not None
+
+
+def ask_reserve_server(app: App, session: Session, item: PlanItem, title: str) -> bool:
+    """K37: a reserve server that is not a node of this panel yet: the address of its 3x-ui
+    as the person opens it and an API token of it. The token stays in memory (never in the
+    plan or the journal) until the panel takes the node. False: Esc."""
+    from kerberos.fixes.xui_reserve import node_name, parse_panel_url
+
+    def address_problem(value: str) -> Optional[str]:
+        return None if parse_panel_url(value) else t("xui_reserve.address.invalid")
+
+    def token_problem(value: str) -> Optional[str]:
+        return None if value.strip() else t("xui_reserve.token.empty")
+
+    fields = [TextInput(t("xui_reserve.address"), hint=t("xui_reserve.address.hint"),
+                        validate=address_problem),
+              TextInput(t("xui_reserve.token"), hint=t("xui_reserve.token.hint"), secret=True,
+                        validate=token_problem)]  # fmt: skip
+    state: dict[str, Any] = {"focus": 0, "error": None}
+
+    def body(_w: int, _h: int) -> RenderableType:
+        for i, field in enumerate(fields):
+            field.focused = i == state["focus"]
+        parts: list[RenderableType] = [Text(t("xui_reserve.add.title"), style="bold"),
+                                       Hanging(t("xui_reserve.add.hint")), Text("")]  # fmt: skip
+        for field in fields:
+            parts += [field, Text("")]
+        if state["error"]:
+            parts.append(Notice("error", state["error"]))
+        return Group(*parts)
+
+    def handle(key: str) -> Optional[str]:
+        if key == "esc":
+            return "back"
+        if key in ("tab", "down"):
+            state["focus"] = (state["focus"] + 1) % len(fields)
+            return None
+        if key == "up":
+            state["focus"] = (state["focus"] - 1) % len(fields)
+            return None
+        if key == "enter":
+            if fields[state["focus"]].handle("enter") is None:
+                return None  # the field says what is wrong under it
+            if state["focus"] < len(fields) - 1:
+                state["focus"] += 1
+                return None
+            return "submit"
+        fields[state["focus"]].handle(key)
+        state["error"] = None
+        return None
+
+    keys = (("Tab", t("keys.field")), ("Enter", t("keys.next")), ("Esc", t("keys.back")))
+    if app.interact(title, body, keys, handle, typing=True) != "submit":
+        return False
+    panel = parse_panel_url(fields[0].value) or {}
+    app.env.masker.register(panel.get("address", ""))
+    item.params["newNode"] = {**panel, "name": node_name(item.params.get("nodes") or [])}
+    item.params.update(reserve=None, reserveNode=panel.get("address"), reserveTag=None)
+    session.data.setdefault("secrets", {})["xui.reserve"] = fields[1].value.strip()
+    item.selected = True
+    return True
 
 
 def ask_portal_login(app: App, session: Session, item: PlanItem) -> None:
@@ -653,8 +724,11 @@ def note_of(app: App, item: PlanItem) -> str:
         note = t("plan.portal.ok", login=login) if login else t("plan.portal.none")
     elif item.fix_id == "xui.reserve":
         node = item.params.get("reserveNode")
-        note = (t("plan.xui_reserve.ok", node=node, tag=item.params.get("reserveTag") or "")
-                if node else t("plan.xui_reserve.none"))  # fmt: skip
+        if item.params.get("newNode"):
+            note = t("plan.xui_reserve.new", address=node)
+        else:
+            note = (t("plan.xui_reserve.ok", node=node, tag=item.params.get("reserveTag") or "")
+                    if node else t("plan.xui_reserve.none"))  # fmt: skip
     elif warning_of(item):
         note = t("plan.has_warning")
     return app.mask(note)

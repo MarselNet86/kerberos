@@ -50,6 +50,7 @@ RESTART_XRAY = "panel/api/server/restartXrayService"
 # K37: the reserve of a multi-node panel (v3.7+: subscription balancers; shared clients v3.1+,
 # their bulk attach v3.2+; nodes v3.0+), checked against the sources of v3.7 to v3.12.
 NODES = "panel/api/nodes/list"
+ADD_NODE = "panel/api/nodes/add"
 CLIENTS = "panel/api/clients/list"
 BULK_ATTACH = "panel/api/clients/bulkAttach"
 BULK_DETACH = "panel/api/clients/bulkDetach"
@@ -210,6 +211,12 @@ class XuiClient:
         if not isinstance(raw, list):
             raise PanelError("bad_response", operation=f"GET /{NODES}", detail="not a list")
         return [xui_model.node(item) for item in raw]
+
+    def add_node(self, fields: dict) -> dict:
+        """K37: another 3x-ui becomes a node of this panel (v3.0+, JSON as the panel's page
+        sends it). The panel probes it first and refuses one it cannot reach with the token;
+        the token is the node's own (scope node-sync, v3.7+) and passes in this call only."""
+        return xui_model.node(self.request("POST", ADD_NODE, fields))
 
     def clients(self) -> list[dict]:
         """K37: the shared clients (v3.1+): {email, subId, inboundIds}. Their emails are the
