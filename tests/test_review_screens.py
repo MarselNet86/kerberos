@@ -5,8 +5,6 @@ Every test comes from a failure the review saw on a screen of 80×24 or 100×30
 """
 
 import re
-import tempfile
-from pathlib import Path
 
 import pytest
 from helpers import (
@@ -18,6 +16,7 @@ from helpers import (
     on_group,
     plan_index,
     seen,
+    short_dir,
     token_keys,
     typed,
 )
@@ -64,7 +63,7 @@ XUI_STEAL = ["end"]  # the own domain of the server: the last row of S7 (K23)
 
 def short_state() -> State:
     """State under /tmp: the report path fits one line of S6 and S9 on every machine."""
-    return State(Path(tempfile.mkdtemp(prefix="kerberos-test-", dir="/tmp")))
+    return State(short_dir())
 
 
 @pytest.fixture(autouse=True)

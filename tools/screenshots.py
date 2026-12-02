@@ -11,6 +11,7 @@ appear in them. Development tool; KERBEROS does not use it.
 from __future__ import annotations
 
 import io
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -101,13 +102,18 @@ class ShotTerminal(FakeTerminal):
         return [svg for head, svg in self.shots if head.startswith(self.title(screen))]
 
 
+STATES: list[Path] = []  # the states of the demo runs, gone once the screens are saved
+
+
 def app_for(keys: list[str], height: int) -> tuple[App, ShotTerminal]:
     clock = FakeClock()
     term = ShotTerminal(keys, height, clock)
     env = Env(terminal=term, clock=clock, masker=Masker(True), demo=True)
     env.panel_kind = "remnawave"  # the README shows the Remnawave scenario
     # A short neutral path: the report line shows where the state lives.
-    attach(env, Path(tempfile.mkdtemp(prefix="kerberos-", dir="/tmp")))
+    state = Path(tempfile.mkdtemp(prefix="kerberos-", dir="/tmp"))
+    STATES.append(state)
+    attach(env, state)
     app = App(env)
     term.app = app
     return app, term
@@ -123,6 +129,12 @@ def main(out: Path = OUT) -> int:
         return shoot(out)
     finally:
         fix.launcher = checkout
+        cleanup()
+
+
+def cleanup() -> None:
+    while STATES:
+        shutil.rmtree(STATES.pop(), ignore_errors=True)
 
 
 def shoot(out: Path) -> int:

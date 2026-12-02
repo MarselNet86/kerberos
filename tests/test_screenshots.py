@@ -39,7 +39,10 @@ def test_the_video_scenario_keeps_its_scores():
     from kerberos.fixes.journal import RunStore
 
     tool = load_tool()
-    app, _term = tool.app_for(tool.TO_PLAN + tool.APPLY, 40)
-    app.run("fix")
-    run = RunStore(app.env.state, app.env.clock).runs()[0]
+    try:
+        app, _term = tool.app_for(tool.TO_PLAN + tool.APPLY, 40)
+        app.run("fix")
+        run = RunStore(app.env.state, app.env.clock).runs()[0]
+    finally:
+        tool.cleanup()  # its state lives right under /tmp
     assert (run["scoreBefore"], run["scoreAfter"]) == (38, 77)

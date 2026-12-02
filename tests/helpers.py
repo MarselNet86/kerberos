@@ -23,6 +23,16 @@ from kerberos.ui.terminal import FakeTerminal
 
 ROOT = Path(__file__).resolve().parent.parent
 SNAPSHOTS = ROOT / "tests" / "snapshots"
+# Directories made outside the run's own temporary one (conftest removes both at the end).
+TEMP_DIRS: list[Path] = []
+
+
+def short_dir() -> Path:
+    """A state directory right under /tmp: its report path fits one line of S6 and S9 on
+    every machine, where the system's temporary folder may be long (macOS)."""
+    path = Path(tempfile.mkdtemp(prefix="kerberos-test-", dir="/tmp"))
+    TEMP_DIRS.append(path)
+    return path
 
 
 def assert_snapshot(name: str, text: str) -> None:
