@@ -150,6 +150,7 @@ def merged(template: dict, profile: Optional[dict] = None) -> tuple[dict, dict]:
     outbounds, rules = new["outbounds"], new["routing"]["rules"]
     added: dict = {"outbounds": [], "rules": [], "dns": None, "stats": None}
     direct = outbound(new, "direct")
+    unrouted = set()
     for tag in COUNTING:
         item = outbound(new, tag)
         if item is None:
@@ -160,9 +161,11 @@ def merged(template: dict, profile: Optional[dict] = None) -> tuple[dict, dict]:
             outbounds.append(item)
             added["outbounds"].append(copy.deepcopy(item))
         if item.get("protocol") == "freedom" and not routed(new, tag):
-            for rule in profile_rule(profile, lambda r, t=tag: r.get("outboundTag") == t):
-                rules.append(rule)
-                added["rules"].append(copy.deepcopy(rule))
+            unrouted.add(tag)
+    # In the profile's order: ipcheck before ru, or 2ip.ru and myip.ru would count as ru.
+    for rule in profile_rule(profile, lambda r: r.get("outboundTag") in unrouted):
+        rules.append(rule)
+        added["rules"].append(copy.deepcopy(rule))
     have = blocks(new)
     missing = [k for k in ("private", "torrent") if not have[k]]
     if missing:

@@ -38,10 +38,6 @@ OWN_RULE = {"type": "field", "outboundTag": "warp", "domain": ["geosite:openai"]
 ONE_BUTTON = TO_START + GO + PANEL + ["enter"]
 
 
-def profile_rules(tag):
-    return [r for r in load(PROFILE)["routing"]["rules"] if r["outboundTag"] == tag]
-
-
 def template_of(app):
     return app.env.xui_transport.template
 
@@ -112,7 +108,13 @@ def test_the_default_template_gets_ru_ipcheck_the_counters_and_dns():
         "they drop private addresses as 3x-ui's direct does")  # fmt: skip
     rules = new["routing"]["rules"]
     assert rules[:3] == DEFAULT_TEMPLATE["routing"]["rules"], "the panel's rules first"
-    assert rules[3:] == profile_rules("ru") + profile_rules("ipcheck")
+    counted = [
+        r for r in load(PROFILE)["routing"]["rules"] if r["outboundTag"] in ("ru", "ipcheck")
+    ]
+    assert rules[3:] == counted, "in the profile's order"
+    first = next(r for r in rules if "domain:2ip.ru" in r.get("domain", []) or "domain:ru" in r.get(
+        "domain", []))  # fmt: skip
+    assert first["outboundTag"] == "ipcheck", "2ip.ru is an IP check, not a Russian site"
     assert new["policy"]["system"]["statsOutboundUplink"] is True
     assert new["policy"]["system"]["statsOutboundDownlink"] is True
     assert new["policy"]["system"]["statsInboundUplink"] is True, "the rest of policy stays"
