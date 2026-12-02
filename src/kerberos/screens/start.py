@@ -352,15 +352,20 @@ def todos(app: App, session: Session, run: dict, after: list) -> list[tuple[str,
         first = members[0]
         if first["ok"] or first["risk"] == "info" or auto_fixable(first):
             continue
-        if first["checkId"] == "xui.sub_ru_direct" and first["evidence"].get("routing"):
+        if first["checkId"] in ROUTING_LINE and first["evidence"].get("routing"):
             # The line is long: a command that prints it whole copies better than a folded one.
+            # K36: the same line answers both checks, and is given once.
             path = session.data.get("report_path", "")
-            found.append((t("todo.xui_routing"), [f"grep -o 'happ://[^ ]*' {app.mask(path)}"]))
+            step = (t("todo.xui_routing"), [f"grep -o 'happ://[^ ]*' {app.mask(path)}"])
+            if step not in found:
+                found.append(step)
             continue
         found.append((f"{_title(members, app.mask)}. {app.mask(todo(first))}", []))
     return found
 
 
+# Checks whose manual step is the routing line of 3x-ui to paste (K29, K36).
+ROUTING_LINE = ("xui.sub_ru_direct", "xui.sub_ipcheck")
 TODO_COLUMNS = [Column(most=3), Column(flex=1, least=20)]
 DONE_COLUMNS = [Column(most=48, least=20), Column(most=14, least=4)]
 REASON_COLUMNS = [Column(flex=1, least=20)]

@@ -93,6 +93,9 @@ IMPLEMENTED = {
 # Low risk, yet marked by default: the 3x-ui panel on an IP (K31) and the owner's config of
 # the server (K35), which the owner wants in place at once.
 OWNER_MARKS = {"xui.panel_hide", "xui.xray_template"}
+# K36: KERBEROS's own client routing of before K36 is brought up to date: nothing of the
+# person's is replaced, so the row is marked whatever its risk.
+OWN_CONFIG_CHECKS = {"sub.ipcheck", "xui.sub_ipcheck"}
 # K34: fixes of 3x-ui inbounds; the plan item names them by tag, as the finding does.
 XUI_INBOUND_FIXES = {"xui.fingerprint", "xui.padding"}
 ACCESS_FIXES = {"ssh.key_only", "ssh.port", "hostkeys.regenerate", "ssh.panel_only"}
@@ -266,7 +269,11 @@ def build_plan(
         # nets: they get marked once that is done.
         item.selected = (
             item.blocked is None
-            and (item.risk in ("high", "medium") or item.fix_id in OWNER_MARKS)
+            and (
+                item.risk in ("high", "medium")
+                or item.fix_id in OWNER_MARKS
+                or bool(OWN_CONFIG_CHECKS & set(item.checks))
+            )
             and item.fix_id not in ("watch.install", *PERSON_MARKS, *NEEDS_INPUT)
         )
     from kerberos.fixes import xui_subscription

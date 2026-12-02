@@ -113,6 +113,38 @@
       {
         "type": "field",
         "domain": [
+          "domain:ipify.org",
+          "domain:ipinfo.io",
+          "domain:ip-api.com",
+          "domain:ipapi.co",
+          "domain:ipapi.is",
+          "domain:ifconfig.me",
+          "domain:ifconfig.co",
+          "domain:ifconfig.io",
+          "domain:icanhazip.com",
+          "domain:ident.me",
+          "domain:ip.sb",
+          "domain:myip.com",
+          "domain:ipwho.is",
+          "domain:ipecho.net",
+          "domain:checkip.amazonaws.com",
+          "domain:ipgeolocation.io",
+          "domain:db-ip.com",
+          "domain:ip2location.io",
+          "domain:iplocation.net",
+          "domain:wtfismyip.com",
+          "domain:whoer.net",
+          "domain:2ip.ru",
+          "domain:2ip.io",
+          "domain:2ip.me",
+          "domain:myip.ru",
+          "domain:ip.mail.ru"
+        ],
+        "outboundTag": "direct"
+      },
+      {
+        "type": "field",
+        "domain": [
           "domain:t-bank-app.ru",
           "domain:*.t-bank-app.ru",
           "domain:tbank.ru",

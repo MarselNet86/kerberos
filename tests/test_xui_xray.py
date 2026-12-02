@@ -451,7 +451,8 @@ def test_one_button_puts_the_rules_into_the_json_subscription_and_rollback_takes
     app.env.host.databases[XUI_DB]["subJsonEnable"] = "true"
     panel.start_sub()
     assert app.run("fix") == EXIT_OK
-    assert panel.sub_json_rules()[:3] == xui_routing.json_rules()
+    ours = xui_routing.json_rules()
+    assert panel.sub_json_rules()[: len(ours)] == ours
     assert panel.sub_json_rules()[-1]["outboundTag"] == "proxy", "the panel's own rule last"
     [change] = changes_of(app, "xui.sub_json")
     assert change["state"] == "applied" and change["details"]["old"] == {"subJsonRules": ""}

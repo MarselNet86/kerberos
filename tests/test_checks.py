@@ -50,6 +50,10 @@ PROFILELESS = {"node.no_profile"}
 # K26: a finding only on a node whose network is registered in Russia; the demo fleet has
 # none, so its score stays. Covered in test_no_common_signature.py.
 RU_HOSTER = {"host.ru_hoster"}
+# K36: findings only on KERBEROS's own client routing of before K36 (its templates in
+# Remnawave, its Happ profile in 3x-ui); the demo panels have none, so their scores stay.
+# Covered in test_ipcheck_direct.py.
+OLD_KERBEROS = {"sub.ipcheck", "xui.sub_ipcheck"}
 
 
 @pytest.fixture(scope="module")
@@ -63,7 +67,7 @@ def results(data, check_id):
 
 def test_registry_is_section_10_2():
     run_checks(demo_input()[1])  # registers the rules
-    others = XUI_ONLY | RENEWALS | PROFILELESS | RU_HOSTER
+    others = XUI_ONLY | RENEWALS | PROFILELESS | RU_HOSTER | OLD_KERBEROS
     assert {item.check_id for item in REGISTRY} == SECTION_10_2 | others
 
 

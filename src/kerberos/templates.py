@@ -21,3 +21,11 @@ def _load(name: str) -> dict:
 def load(name: str) -> dict:
     """A fresh copy: callers may change it."""
     return copy.deepcopy(_load(name))
+
+
+def ipcheck_sites() -> list[str]:
+    """The sites that tell an app its IP, as the profile's rule to `ipcheck` names them
+    (K35). K36: the clients of KERBEROS reach them directly, so an app that checks its IP
+    there sees the same address its Russian server does, not the node's."""
+    rules = _load(PROFILE)["routing"]["rules"]
+    return list(next(r["domain"] for r in rules if r.get("outboundTag") == "ipcheck"))
