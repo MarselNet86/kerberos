@@ -168,11 +168,16 @@ class Stack:
     flexible part (a list, a long text) scrolls in the rest. When even the fixed
     parts do not fit, the parts above the flexible one give way first: the
     bottom ones (the consent button) stay.
+
+    `fill` off: the flexible part keeps its own height instead of taking every line
+    left, so the parts follow one another from the top (the start screen, S2); only a
+    low terminal cuts it. On, a tall terminal put a gap of empty lines under it.
     """
 
-    def __init__(self, *parts: RenderableType, flex: int = -1) -> None:
+    def __init__(self, *parts: RenderableType, flex: int = -1, fill: bool = True) -> None:
         self.parts = list(parts)
         self.flex = flex % len(self.parts) if self.parts else 0
+        self.fill = fill
 
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
         height = options.height
@@ -190,7 +195,7 @@ class Stack:
             rest = 0
         middle: list[list[Segment]] = []
         if rest:
-            flexible = options.update(height=rest)
+            flexible = options.update(height=rest) if self.fill else natural
             middle = console.render_lines(self.parts[self.flex], flexible, pad=False)[:rest]
         yield from _yield_lines([*top, *middle, *bottom][:height])
 
