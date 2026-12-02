@@ -14,6 +14,7 @@ not all ask the same address at the same beat.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import random
 import re
@@ -121,20 +122,40 @@ def _strings(value) -> list:
     return [value] if isinstance(value, str) else []
 
 
+def is_ipcheck_rule(rule: Any) -> bool:
+    """K36: the rule of templates/ that sends the sites checking the IP directly."""
+    return (
+        isinstance(rule, dict)
+        and rule.get("outboundTag") == "direct"
+        and rule.get("domain") == templates.ipcheck_sites()
+    )
+
+
+def before_k36(template: dict) -> dict:
+    """The same template as KERBEROS wrote it before K36: without that rule."""
+    old = copy.deepcopy(template)
+    routing = old.get("routing")
+    if isinstance(routing, dict) and isinstance(routing.get("rules"), list):
+        routing["rules"] = [r for r in routing["rules"] if not is_ipcheck_rule(r)]
+    return old
+
+
 def own_write(kind: str, current) -> bool:
     """The template in the panel is one KERBEROS wrote, for other zones of the fleet: a new
     node domain changes only `domain:<zone>` (K24, found on the stand), and the probe of
-    the reserve is the panel's own or the one of before K26. Not a hand edit: it is
-    brought up to date without asking."""
+    the reserve is the panel's own or the one of before K26; or it is the template of
+    before K36, without the sites checking the IP. Not a hand edit: it is brought up to
+    date without asking."""
     if not isinstance(current, dict):
         return False
     base = set(_strings(build(kind, [])))
     zones = [s[len("domain:"):] for s in dict.fromkeys(_strings(current))
              if s.startswith("domain:") and s not in base]  # fmt: skip
     try:
-        return build(kind, zones, probe_of(current)) == current
+        wanted = build(kind, zones, probe_of(current))
     except ProfileError:
         return False
+    return current in (wanted, before_k36(wanted))
 
 
 def pair_tags(node_name: str) -> dict:
