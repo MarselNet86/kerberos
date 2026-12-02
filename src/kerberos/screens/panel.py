@@ -213,7 +213,9 @@ def admin_form(
         parts.append(line)
         if not state["error"]:
             parts += [Text(""), Text(t("panel.admin.note"), style="muted")]
-        return Stack(Group(*found_lines(app, location), Text("")), Group(*parts), flex=0)
+        return Stack(
+            Group(*found_lines(app, location), Text("")), Group(*parts), flex=0, fill=False
+        )
 
     def handle(key: str) -> Optional[str]:
         if key == "esc":
@@ -309,7 +311,9 @@ def token_form(
             parts.append(Notice("error", state["error"]))
         else:
             parts.append(Text(t("panel.token_saved_note"), style="muted"))
-        return Stack(Group(*found_lines(app, location), Text("")), Group(*parts), flex=0)
+        return Stack(
+            Group(*found_lines(app, location), Text("")), Group(*parts), flex=0, fill=False
+        )
 
     def handle(key: str) -> Optional[str]:
         if key == "esc":

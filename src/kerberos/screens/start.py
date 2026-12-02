@@ -156,7 +156,7 @@ def start_body(app: App, session: Session, items: list[PlanItem], state: dict) -
         parts.append(Text(state["error"], style="risk.medium"))
     if tasks:
         parts.append(button(t("start.button")))
-    return Stack(*parts, flex=0)
+    return Stack(*parts, flex=0, fill=False)
 
 
 def step_start(app: App, session: Session) -> Any:
