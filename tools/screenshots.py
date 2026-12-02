@@ -40,11 +40,12 @@ def typed(text: str) -> list[str]:
 
 # S2 the admin's login and password, KERBEROS makes its token (K30; the demo panel takes
 # any); S3 all nodes; S4: kz-1 skipped, one table of host keys, python3 for de-1, «Мои
-# ключи», the summary; whois allowed; the start screen (K32), Esc to the detailed plan S7.
+# ключи», the summary; whois allowed; the start screen (K32): Esc to its question of the
+# domain (K37: the domains are typed in S7 here), Esc to the detailed plan S7.
 # The keys of S7 come from the plan itself (plan_keys).
 LOGIN = typed("admin") + ["tab"] + typed("demo-password") + ["enter"]
 TO_PLAN = LOGIN + ["enter"] + ["esc", "enter", "enter"] + ["enter", "enter"]
-TO_PLAN += ["enter", "enter", "esc"]
+TO_PLAN += ["enter", "enter", "esc", "esc"]
 # «Проверка» to its red report S6: no question of the administrator key there.
 TO_S6 = LOGIN + ["enter"] + ["esc", "enter", "enter"] + ["enter", "enter"]
 APPLY = ["enter", "enter", "enter"]  # S7 → consent → accept → S9 Enter
@@ -151,7 +152,7 @@ def shoot(out: Path) -> int:
     app.run("fix")
     board = term.screens("s8")
     shots.update({
-        "start.svg": term.screens("start")[0],
+        "start.svg": term.screens("start")[-1],  # the screen, not its domain question
         "s7.svg": term.screens("plan")[-1],
         "s8.svg": board[len(board) // 2],
         "s9.svg": term.screens("s9")[0],

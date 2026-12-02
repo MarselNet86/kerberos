@@ -14,7 +14,7 @@ from kerberos.fixes.profile import remaining
 from kerberos.flow import EXIT_OK
 
 TO_PLAN = login_keys() + ["enter"] + S4_KEYS + ["enter", "enter"]  # S3, S4, admin key
-TO_PLAN += ["enter", "enter", "esc"]  # S4 summary, whois, start → S7 (K32)
+TO_PLAN += ["enter", "enter", "esc", "esc"]  # S4 summary, whois, no domain (K37), S7 (K32)
 APPLY = ["enter", "enter", "enter"]
 ROLLBACK = ["enter", "enter", "enter", "x"]  # the panel: the token saved by the fix run
 NL1, NL2 = "nl-1", "nl-2"  # rows of the block «Свой домен» of S7 (K23)

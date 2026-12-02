@@ -15,6 +15,7 @@ from kerberos.screens.fix import warning_of
 CHOOSE = ["down", "enter"]  # 3x-ui is the second panel of the demo server
 LOGIN = typed("admin") + ["enter"] + typed("pw") + ["enter"]
 TO_START = CHOOSE + LOGIN + ["enter"]  # the summary of S4; S3 is not there on 3x-ui
+TO_START += ["esc"]  # K37: the start screen asks the domain first; no domain
 DOMAIN = ["d"] + list(XUI_DOMAIN) + ["enter"]
 GO = ["enter"]  # the one button
 PANEL = ["enter"]  # S8: the person logged in at the panel's new link
@@ -50,7 +51,7 @@ def test_the_start_screen_takes_the_place_of_s6_in_fix():
 
 
 def test_check_keeps_its_red_report():
-    app, term = xui_fix(TO_START + ["enter", "enter"])
+    app, term = xui_fix(TO_START[:-1] + ["enter", "enter"])  # no domain question in a check
     assert app.run("check") == EXIT_OK
     assert titled(term, "s6.title") and not titled(term, "start.title")
 

@@ -9,7 +9,7 @@ from kerberos.panel.xui_fake import raw_inbound
 
 X_CHOOSE = ["down", "enter"]
 X_LOGIN = typed("admin") + ["enter"] + typed("pw") + ["enter"]
-X_TO_PLAN = X_CHOOSE + X_LOGIN + ["enter", "enter", "esc"]  # K32: start → S7
+X_TO_PLAN = X_CHOOSE + X_LOGIN + ["enter", "enter", "esc", "esc"]  # no domain (K37), S7
 
 
 def xui_inbound(ident, port, protocol, stream, *, listen="", settings=None, enable=True):
@@ -35,7 +35,8 @@ def test_3xui_inbound_ports_count_whatever_they_listen_on():
 
 
 def test_3xui_inbound_ports_are_not_dropped():
-    app, _term = make_app(X_TO_PLAN + APPLY + DONE, panel_kind=None, height=44)
+    # Its self-steal is blocked (an inbound listens on the address): no domain question.
+    app, _term = make_app(X_TO_PLAN[:-1] + APPLY + DONE, panel_kind=None, height=44)
     pinned = raw_inbound(4, 8443, "vless", {"network": "tcp", "security": "none"}, remark="pin")
     pinned["listen"] = "203.0.113.50"
     ss = raw_inbound(5, 8388, "shadowsocks", {"network": "tcp", "security": "none"}, remark="ss")

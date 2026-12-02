@@ -257,7 +257,7 @@ def test_passwords_the_env_file_can_carry(password, ok):
 
 # -- 3x-ui: its own port and secret path ------------------------------------------------
 XUI_TO_PLAN = ["down", "enter"] + typed("admin") + ["enter"] + typed("pw") + ["enter"]
-XUI_TO_PLAN += ["enter", "esc"]  # the summary of S4, the start screen → S7 (K32)
+XUI_TO_PLAN += ["enter", "esc", "esc"]  # S4 summary, no domain (K37), S7 (K32)
 
 
 def xui(extra, height=44, host=None):

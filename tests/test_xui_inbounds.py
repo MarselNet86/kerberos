@@ -40,6 +40,7 @@ from kerberos.state import State
 CHOOSE = ["down", "enter"]  # 3x-ui is the second panel of the demo server
 LOGIN = typed("admin") + ["enter"] + typed("pw") + ["enter"]
 TO_START = CHOOSE + LOGIN + ["enter"]  # the summary of S4, then the start screen (K32)
+TO_START += ["esc"]  # K37: it asks the domain first; no domain
 PANEL = ["enter"]  # S8: the person logged in at the panel's new link
 ONE_BUTTON = TO_START + ["enter"] + PANEL + ["enter"]
 # S7 by Esc: `a` marks the fingerprint too (a low risk is not marked by default), consent.

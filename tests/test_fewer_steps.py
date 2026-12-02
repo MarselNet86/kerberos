@@ -322,23 +322,30 @@ def reaches_the_plan(keys, state=None, nodes=None):
     return reaches(keys, t("plan.title"), state, nodes)
 
 
-def test_the_first_run_takes_10_keys_to_start_and_one_more_to_fix():
+def test_the_first_run_takes_10_keys_to_start_and_two_more_to_fix():
     # Typed: the admin's login and password (K30), not counted. The keys: Tab to the
-    # password, Enter, then S3 to the start screen (K32: in place of S6), and one
-    # button there. Before K32 the same 11 keys reached the plan S7.
+    # password, Enter, then S3 to the start screen (K32: in place of S6). K37: it first
+    # asks the domain of «Свой домен»; the demo has none to give, so Esc, and one button.
+    # Before K32 the same 11 keys reached the plan S7.
     login, password = typed("admin"), typed("admin-password")
     first = ["tab", "enter", "enter"] + S4_KEYS + ADMIN + ["enter", "enter"]
     assert len(first) == 10, "11 to S7 before K32, 15 before K25 (§21)"
     typing = login + first[:1] + password + first[1:]
     assert reaches(typing, t("start.title"))
-    assert reaches_the_plan(typing + ["esc"]), "Esc on the start screen opens S7"
-    applying, term = one_panel_app(typing + ["enter"])
+    asking, term = one_panel_app(typing)
+    try:
+        asking.run("fix")
+    except ScriptExhausted:
+        pass
+    assert t("start.domain.skip") in term.frames[-1], "the 10th key: the domain question"
+    assert reaches_the_plan(typing + ["esc", "esc"]), "Esc on the start screen opens S7"
+    applying, term = one_panel_app(typing + ["esc", "enter"])
     try:
         applying.run("fix")
     except ScriptExhausted:
         pass
     assert any(f.splitlines()[0].startswith("/// kerberos  " + t("s8.title"))
-               for f in term.frames), "the 11th key applies"  # fmt: skip
+               for f in term.frames), "the 12th key applies"  # fmt: skip
     nodes = build_nodes()
     app, _term = one_panel_app(typing + ["esc", "esc", "q", "enter"], nodes=nodes)
     app.run("fix")

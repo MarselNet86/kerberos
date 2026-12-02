@@ -20,7 +20,7 @@ from kerberos.nodes.keys import PublicKey, demo_blob, fingerprint
 from kerberos.nodes.transport import NodeAgentError, TransportError
 
 TO_PLAN = login_keys() + ["enter"] + S4_KEYS + ["enter", "enter"]  # S3, S4, admin key
-TO_PLAN += ["enter", "enter", "esc"]  # S4 summary, whois, start → S7 (K32)
+TO_PLAN += ["enter", "enter", "esc", "esc"]  # S4 summary, whois, no domain (K37), S7 (K32)
 APPLY = ["enter", "enter"]  # S7 → consent → accept
 DONE = ["enter"]  # S9
 # The run, all its changes, consent, the panel login; the result notice comes after.
