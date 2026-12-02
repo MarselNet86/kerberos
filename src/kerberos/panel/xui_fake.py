@@ -13,7 +13,7 @@ import json
 import re
 import secrets
 from typing import Any, Callable, Optional, Union
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from kerberos.panel.client import NoResponse, Unreachable
 from kerberos.panel.fake import ContractError
@@ -38,10 +38,54 @@ OBFS_FIELDS = ("xPaddingKey", "xPaddingHeader", "xPaddingPlacement", "xPaddingMe
 # The table keeps only what differs from the defaults; the read fills in the rest, so a key
 # is there from the release that brought it (K33). Values in the panel's own JSON types.
 DEFAULTS = (
-    ((3, 0), {"subEnableRouting": False, "subRoutingRules": ""}),
+    (
+        (3, 0),
+        {
+            "subEnableRouting": False,
+            "subRoutingRules": "",
+            "subJsonEnable": False,
+            "subJsonRules": "",
+        },
+    ),
     ((3, 5), {"subIncyEnableRouting": False, "subIncyRoutingRules": ""}),
-    ((3, 8), {"subHappAutoDetect": False, "subHappPingType": ""}),
+    (
+        (3, 8),
+        {
+            "subHappAutoDetect": False,
+            "subHappPingType": "",
+            "subJsonRoutingRules": "",
+            "subJsonDns": "",
+        },
+    ),
 )
+# K35: the Xray template of a fresh 3x-ui v3.12 (internal/web/service/config.json).
+DEFAULT_TEMPLATE = {
+    "api": {"services": ["HandlerService", "LoggerService", "StatsService", "RoutingService"],
+            "tag": "api"},
+    "inbounds": [{"listen": "127.0.0.1", "port": 62789, "protocol": "tunnel",
+                  "settings": {"rewriteAddress": "127.0.0.1"}, "tag": "api"}],
+    "log": {"access": "none", "dnsLog": False, "error": "", "loglevel": "warning",
+            "maskAddress": ""},
+    "metrics": {"listen": "127.0.0.1:11111", "tag": "metrics_out"},
+    "outbounds": [
+        {"protocol": "freedom", "tag": "direct",
+         "settings": {"finalRules": [{"action": "block", "ip": ["geoip:private"]},
+                                     {"action": "allow"}]}},
+        {"protocol": "blackhole", "settings": {}, "tag": "blocked"},
+    ],
+    "policy": {"levels": {"0": {"statsUserDownlink": True, "statsUserUplink": True}},
+               "system": {"statsInboundDownlink": True, "statsInboundUplink": True,
+                          "statsOutboundDownlink": False, "statsOutboundUplink": False}},
+    "routing": {"domainStrategy": "AsIs", "rules": [
+        {"inboundTag": ["api"], "outboundTag": "api", "type": "field"},
+        {"ip": ["geoip:private"], "outboundTag": "blocked", "type": "field"},
+        {"outboundTag": "blocked", "protocol": ["bittorrent"], "type": "field"},
+    ]},
+    "stats": {},
+}  # fmt: skip
+TEST_URL = "https://www.google.com/generate_204"  # what v3.0+ puts when none is sent
+# The JSON subscription's own client template (internal/sub/default.json): its one rule.
+JSON_DEFAULT_RULES = [{"type": "field", "network": "tcp,udp", "outboundTag": "proxy"}]
 # Typed fields of AllSetting: a string there fails the panel's JSON binding.
 BOOLS = {"subEnable", "subJsonEnable", "twoFactorEnable", "subEnableRouting",
          "subIncyEnableRouting", "subHappAutoDetect"}  # fmt: skip
@@ -75,6 +119,8 @@ class FakeXui:
         # write counts only after a restart of the panel (K33). None: as the table is now.
         self.served: Optional[dict] = None
         self.restarts = 0
+        self.xray_restarts = 0  # K35: Xray restarted by a template write or on request
+        self.test_url: Optional[str] = None  # the outbound test URL as stored (v3.0+)
 
     # -- test helpers ------------------------------------------------------
     def fail(self, method: str, path: str, kind: Union[int, str], times: int = 1) -> None:
@@ -84,7 +130,7 @@ class FakeXui:
     def mutations(self) -> list[tuple[str, str, Any]]:
         # POSTs that change nothing
         reads = ("login", "panel/api/inbounds/onlines", "panel/api/setting/all",
-                 "panel/setting/all")  # fmt: skip
+                 "panel/setting/all", "panel/api/xray/", "panel/xray/")  # fmt: skip
         return [entry for entry in self.log if entry[0] == "POST" and entry[1] not in reads]
 
     def inbound(self, ident: int) -> dict:
@@ -134,7 +180,13 @@ class FakeXui:
         lower = {k.lower(): v for k, v in headers.items()}
         if self.domain and lower.get("host") != self.domain:
             return 403, b""
-        data = json.loads(body.decode("utf-8")) if body else None
+        form = "x-www-form-urlencoded" in str(lower.get("content-type") or "")
+        if form:
+            # K35: the Xray template arrives as a form, as the panel's page sends it.
+            pairs = parse_qs(body.decode("ascii") if body else "", keep_blank_values=True)
+            data: Any = {key: values[-1] for key, values in pairs.items()}
+        else:
+            data = json.loads(body.decode("utf-8")) if body else None
         self.log.append((method, path, data))
         failure = self.failures.get((method, path))
         if failure:
@@ -172,12 +224,82 @@ class FakeXui:
             return self._ok(self._settings_view())
         if method == "POST" and path == self.setting_prefix + "update":
             return self._update_settings(data)
+        if method == "POST" and path == self.xray_prefix:
+            return self._xray_view()
+        if method == "POST" and path == self.xray_prefix + "update":
+            return self._update_xray(data, form)
+        if method == "POST" and path == "panel/api/server/restartXrayService":
+            if self.version < 3:
+                return 404, b"404 page not found"
+            self.xray_restarts += 1
+            return self._ok(None)
         if method == "POST" and path == self.setting_prefix + "restartPanel":
             # The real panel answers, then restarts its web server and subscription.
             self.start_sub()
             self.restarts += 1
             return self._ok(None)
         return 404, b"404 page not found"
+
+    # -- the Xray template (§7.6 «Шаблон Xray», K35) ----------------------------
+    @property
+    def xray_prefix(self) -> str:
+        return "panel/api/xray/" if self.release >= (3, 3) else "panel/xray/"
+
+    @property
+    def template(self) -> dict:
+        """The template as the table holds it; a fresh panel has the default."""
+        raw = self.settings.get("xrayTemplateConfig")
+        return json.loads(raw) if raw else copy.deepcopy(DEFAULT_TEMPLATE)
+
+    @template.setter
+    def template(self, value: dict) -> None:
+        self.settings["xrayTemplateConfig"] = json.dumps(value, indent=2)
+
+    def _xray_view(self) -> tuple[int, bytes]:
+        """obj is a string of JSON, as `jsonObj(c, string(result))` sends it."""
+        tags = [i["tag"] for i in self.inbounds]
+        view: dict = {"xraySetting": self.template, "inboundTags": tags}
+        if self.release >= (3, 0):
+            view["outboundTestUrl"] = self.test_url or TEST_URL
+        return self._ok(json.dumps(view))
+
+    def _update_xray(self, data: Any, form: bool) -> tuple[int, bytes]:
+        if not form:
+            # PostForm reads nothing of a JSON body: the panel would save an empty template.
+            raise ContractError("the Xray template must be sent as a form")
+        try:
+            template = json.loads(str(data.get("xraySetting") or ""))
+        except ValueError:
+            return self._fail("xray template config invalid")
+        if not isinstance(template, dict):
+            return self._fail("xray template config invalid")
+        tags = {o.get("tag") for o in template.get("outbounds") or [] if isinstance(o, dict)}
+        tags |= {"api"}
+        for rule in (template.get("routing") or {}).get("rules") or []:
+            if isinstance(rule, dict) and rule.get("outboundTag") not in (None, *tags):
+                # Xray refuses a rule to an outbound that is not there: it would not start.
+                raise ContractError(f"rule to a missing outbound {rule.get('outboundTag')!r}")
+        self.template = template
+        if self.release >= (3, 0):
+            self.test_url = str(data.get("outboundTestUrl") or "") or TEST_URL
+        if self.release >= (3, 4):
+            self.xray_restarts += 1  # the write applies the template to the running Xray
+        return self._ok(None)
+
+    def sub_json_rules(self) -> list:
+        """The rules of a JSON subscription answer, as 3x-ui puts them (K35): subJsonRules
+        before its own, only when no JSON routing profile is set."""
+        served = self.served if self.served is not None else self._typed()
+        rules = str(served.get("subJsonRules") or "")
+        profile = str(served.get("subJsonRoutingRules") or "")
+        extra: list = []
+        if not profile and rules:
+            try:
+                parsed = json.loads(rules)
+            except ValueError:
+                parsed = None
+            extra = parsed if isinstance(parsed, list) else []
+        return extra + copy.deepcopy(JSON_DEFAULT_RULES)
 
     # -- settings (§7.6 «Настройки», K31) --------------------------------------
     @property
