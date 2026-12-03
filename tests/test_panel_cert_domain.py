@@ -11,7 +11,8 @@ from test_domain_question import TO_ASK, asked
 from test_one_button import GO, OUT, PANEL, titled, xui_fix
 
 from kerberos.copy import t
-from kerberos.demo.xui import XUI_IP
+from kerberos.demo.xui import XUI_DOMAIN, XUI_IP
+from kerberos.fixes.journal import RunStore
 from kerberos.flow import EXIT_OK
 from kerberos.panel.discover import XUI_DB
 from kerberos.probe import TlsResult
@@ -68,3 +69,31 @@ def test_a_wildcard_or_an_address_is_no_domain():
                                 names=("*.example.com", XUI_IP))  # fmt: skip
     app.run("fix")
     assert asked(term)
+
+
+def earlier_domain(app, domain=XUI_DOMAIN):
+    """The owner's server: «Свой домен» of an earlier run went back, so this run takes
+    that domain again, while the panel is on its certificate's other domain."""
+    store = RunStore(app.env.state, app.env.clock)
+    run = store.new_run("fix", {}, [])
+    run["changes"].append({"changeId": "c1", "fixId": "xui.reality", "target": "node:local",
+                           "state": "rolled_back", "params": {"domain": domain, "node": "local"},
+                           "before": None, "details": {}, "error": "check_failed",
+                           "startedAt": run["startedAt"], "finishedAt": None})  # fmt: skip
+    store.save(run)
+
+
+def test_the_panel_stays_on_its_certificates_domain():
+    app, term = with_panel_cert(TO_ASK + ["esc"] + GO + PANEL + OUT)
+    earlier_domain(app)
+    assert app.run("fix") == EXIT_OK
+    steal = next(i for i in app.session.data["plan"] if i.fix_id == "self_steal")
+    assert steal.params["domain"] == XUI_DOMAIN, "Reality goes to the other domain"
+    run = app.session.data["run"]
+    hide = next(c for c in run["changes"] if c["fixId"] == "xui.panel_hide")
+    assert hide["state"] == "confirmed" and "domain" not in hide["details"]
+    settings = app.env.host.databases[XUI_DB]
+    assert settings.get("webDomain", "") == "", "the panel is on a domain already"
+    assert settings["webCertFile"] == f"/root/cert/{PANEL_DOMAIN}/fullchain.pem"
+    assert seen(term, f"https://{PANEL_DOMAIN}:{hide['details']['newPort']}/")
+    assert not seen(term, f"https://{XUI_DOMAIN}:{hide['details']['newPort']}/")

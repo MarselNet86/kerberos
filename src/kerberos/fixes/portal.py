@@ -829,9 +829,11 @@ class PortalXui(Runner):
 
     def domain(self) -> Optional[str]:
         """K31: the server's domain when the panel can move to it: a certificate of it on
-        this server, and a panel whose settings KERBEROS may write. None: port and path only."""
+        this server, and a panel whose settings KERBEROS may write. None: port and path only.
+        K38: a panel on its certificate's domain is on a domain already and stays there,
+        whatever domain «Свой домен» took (§10.10)."""
         domain = server_domain(self.engine, self.item)
-        if not domain or domain in ((self.location.panel_domain or "").lower(), self.cert_domain):
+        if not domain or self.cert_domain or domain == (self.location.panel_domain or "").lower():
             return None
         certs = (self.local_facts().get("certbot") or {}).get("certs") or []
         if not any(c.get("domain") == domain for c in certs):
