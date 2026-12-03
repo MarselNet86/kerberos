@@ -272,6 +272,36 @@ def server_problem(info: dict) -> Optional[tuple]:
     return None
 
 
+def is_this_server(address: str, resolved: list[str], own: list[str]) -> bool:
+    """The reserve the person named is this very server: a loopback or unspecified address,
+    one of its own, or a name that resolves to one of those. KERBEROS would log in to
+    itself, swap the `from=` of its own key (§8.2) and make the panel a node of itself."""
+    import ipaddress
+
+    def mine(value: str) -> bool:
+        try:
+            ip = ipaddress.ip_address(value.split("%", 1)[0])
+        except ValueError:
+            return False
+        if ip.is_loopback or ip.is_unspecified:
+            return True
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        return any(ip == ipaddress.ip_address(o.split("%", 1)[0]) for o in own if valid_ip(o))
+
+    return mine(address) or any(mine(ip) for ip in resolved)
+
+
+def valid_ip(value: str) -> bool:
+    import ipaddress
+
+    try:
+        ipaddress.ip_address(value.split("%", 1)[0])
+    except ValueError:
+        return False
+    return True
+
+
 def reality_site(address: str) -> str:
     """The foreign site of a Reality inbound KERBEROS makes on the reserve: one of a short
     list, by the sha256 of the reserve's address, the same on every run."""

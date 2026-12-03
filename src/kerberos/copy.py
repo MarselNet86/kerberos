@@ -1195,6 +1195,10 @@ TEXT: dict[str, str] = {
         "сертификат в её настройках или вставьте адрес панели и токен."
     ),
     "xui_reserve.server.arch": "Для процессора {arch} у KERBEROS нет проверенной сборки 3x-ui.",
+    "xui_reserve.server.self": (
+        "{address} — это сам этот сервер. Резерв нужен другой: если заблокируют этот, "
+        "заблокируют и его."
+    ),
     "xui_reserve.server.key": "Ключ сервера {address}: {fingerprint}",
     "xui_reserve.server.key_ok": "Ключ мой, продолжить",
     "xui_reserve.server.unreachable": (

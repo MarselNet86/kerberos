@@ -577,6 +577,20 @@ def parse_server_address(text: str) -> Optional[str]:
         return value if SERVER_NAME.match(value) else None
 
 
+def this_server(app: App, session: Session, address: str) -> bool:
+    """The reserve named is the main server itself (§7.6 «Новый сервер»): checked before
+    KERBEROS logs in there, so its own key line stays as it is."""
+    from kerberos.fixes.xui_reserve import is_this_server, valid_ip
+
+    data = session.data.get("input")
+    own: list[str] = []
+    for node in data.nodes if data is not None else []:
+        own += data.node_ips(node) + [node.node.address]
+    prober = app.env.prober
+    resolved = [] if valid_ip(address) or prober is None else prober.resolve(address)
+    return is_this_server(address, resolved, own)
+
+
 def ask_reserve_server(app: App, session: Session, item: PlanItem, title: str) -> bool:
     """K39: the reserve server by its address and SSH port. KERBEROS gets to it as S4 gets to
     a node, and its agent says what 3x-ui it has; a server whose 3x-ui KERBEROS cannot use
@@ -653,6 +667,10 @@ def ask_reserve_server(app: App, session: Session, item: PlanItem, title: str) -
             continue
         address = parse_server_address(fields[0].value) or ""
         app.env.masker.register(address)
+        if this_server(app, session, address):
+            state["error"] = app.mask(t("xui_reserve.server.self", address=address))
+            state["focus"] = 0
+            continue
         info, error = ReserveAccess(app, session, address, int(fields[1].value)).connect()
         if info is None:
             state["error"] = error

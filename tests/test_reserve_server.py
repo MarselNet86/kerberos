@@ -13,7 +13,7 @@ from test_xui_flow import ROLLBACK, last_run
 from test_xui_reserve import ADD, ASKED
 
 from kerberos.copy import t
-from kerberos.demo.xui import RESERVE_IP, reality_stream
+from kerberos.demo.xui import RESERVE_IP, XUI_DOMAIN, XUI_IP, reality_stream
 from kerberos.fixes import xui_reserve
 from kerberos.flow import EXIT_OK
 from kerberos.nodes.fake_reserve import panel_url, reserve_server
@@ -166,6 +166,39 @@ def test_a_host_key_not_confirmed_installs_nothing():
     assert app.env.xui_transport.nodes == []
 
 
+@pytest.mark.parametrize("address", [XUI_IP, "127.0.0.1", "::1", XUI_DOMAIN])
+def test_the_main_server_itself_is_not_taken_as_its_reserve(address):
+    """Found on the owner's 3x-ui server: with its own address KERBEROS would log in to
+    itself, swap the from= of its own key and make the panel a node of itself."""
+    keys = ASKED + ADD + typed(address) + ["enter", "enter", "esc"] + GO + PANEL + OUT
+    app, term = server_app(keys)
+    assert app.run("fix") == EXIT_OK
+    assert seen(term, t("xui_reserve.server.self", address=address))
+    asked = t("xui_reserve.server.key", address=address, fingerprint="")
+    assert not any(asked in f for f in term.frames), "no host key asked: KERBEROS did not go"
+    assert app.env.state.node(record_uuid(address)) is None
+    local = app.env.state.node("local")
+    assert local.access == "ok" and local.panel_ip == "127.0.0.1", "its own key stays as it was"
+    assert app.env.xui_transport.nodes == []
+    assert not any(c["fixId"] == "xui.reserve" for c in last_run(app)["changes"])
+
+
+@pytest.mark.parametrize("address, resolved, own, wanted", [
+    ("203.0.113.50", [], ["203.0.113.50"], True),
+    ("127.0.0.1", [], [], True),
+    ("::1", [], [], True),
+    ("0.0.0.0", [], [], True),
+    ("::ffff:203.0.113.50", [], ["203.0.113.50"], True),
+    ("vpn.example.com", ["203.0.113.50"], ["203.0.113.50"], True),
+    ("vpn.example.com", ["2001:db8::5"], ["203.0.113.50", "2001:db8::5"], True),
+    ("203.0.113.60", [], ["203.0.113.50", "2001:db8::5"], False),
+    ("reserve.example.net", ["203.0.113.60"], ["203.0.113.50"], False),
+    ("reserve.example.net", [], ["203.0.113.50", "not an ip"], False),
+])  # fmt: skip
+def test_this_server_is_known_by_any_of_its_addresses(address, resolved, own, wanted):
+    assert xui_reserve.is_this_server(address, resolved, own) is wanted
+
+
 def test_a_bad_address_is_said_under_the_field():
     keys = ASKED + ADD + typed("not an address") + ["enter", "esc"] + GO + PANEL + OUT
     app, term = server_app(keys)
@@ -211,6 +244,7 @@ def test_the_plan_names_the_install_and_the_warning_says_what_happens():
     assert seen(term, warning[:40])
     [item] = [i for i in app.session.data["plan"] if i.fix_id == "xui.reserve"]
     assert item.selected and item.params["reserveInstall"] is True
+    assert seen(term, t("start.minutes", n=2)), "the install counts in the time of the task"
 
 
 def test_a_second_run_plans_no_reserve():
