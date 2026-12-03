@@ -78,6 +78,9 @@ class ReserveSteal(SelfStealXui):
     def steps(self) -> Any:
         if self.target is None or self.record.access != "ok":
             raise StepFailed("no_access")
+        failure = self.engine.fresh_agent(self.record)
+        if failure is not None:
+            raise StepFailed(failure)
         self.inbound, self.fresh = reserve_inbound(self.engine.run, self.item)
         if self.inbound is None:
             raise StepFailed("need_reserve")

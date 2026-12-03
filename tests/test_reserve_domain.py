@@ -7,6 +7,7 @@ from test_one_button import CHOOSE, GO, LOGIN, OUT, PANEL, titled
 from test_reserve_server import NEW, change_of, reserve_node, server_app
 from test_xui_flow import ROLLBACK, last_run
 
+from kerberos.agent import AGENT_VERSION
 from kerberos.copy import t
 from kerberos.demo.xui import RESERVE_IP
 from kerberos.fixes import xui_reserve
@@ -154,3 +155,42 @@ def test_the_fake_node_refuses_a_target_that_reaches_itself_as_3x_ui_does():
         assert reaches_host(target), target
     for target in (STUB, "www.example.com:443", "[2001:db8::1]:8445"):
         assert not reaches_host(target), target
+
+
+def old_agent_on_reserve(app):
+    """The reserve keeps the agent of an older KERBEROS: S4 checks the panel's nodes only."""
+    node = reserve_node(app)
+    node.agent_version, node.agent_sha = "0.14.0", "0" * 64
+    return node
+
+
+def reserve_commands(app):
+    return [command for address, command in app.env.transport.log if address == RESERVE_IP]
+
+
+def test_an_old_agent_on_the_reserve_is_updated_before_its_site():
+    app, term = domain_app(NEW + GO + PANEL + OUT)
+    assert app.run("fix") == EXIT_OK
+    node = old_agent_on_reserve(app)
+    app.env.transport.log.clear()
+    term.frames.clear()
+    app.env.terminal.feed(*(AGAIN + ["esc"] + ASK + GO + OUT))
+    assert app.run("fix") == EXIT_OK
+    assert node.agent_version == AGENT_VERSION
+    assert app.env.state.node(UUID).agent == AGENT_VERSION
+    commands = reserve_commands(app)
+    update = next(i for i, c in enumerate(commands) if c.startswith("update "))
+    site = next(i for i, c in enumerate(commands) if c.startswith("apply self_steal.site"))
+    assert update < site
+    assert sum(c == "version" for c in commands) == 1, "once a run"
+    _item, reality = reserve_inbound(app)
+    assert reality["target"] == STUB
+
+
+def test_a_current_agent_on_the_reserve_is_left_as_it_is():
+    app, term = domain_app(NEW + GO + PANEL + OUT)
+    assert app.run("fix") == EXIT_OK
+    app.env.transport.log.clear()
+    app.env.terminal.feed(*(AGAIN + ["esc"] + ASK + GO + OUT))
+    assert app.run("fix") == EXIT_OK
+    assert not [c for c in reserve_commands(app) if c.startswith("update ")]
