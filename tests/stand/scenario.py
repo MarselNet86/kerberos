@@ -301,7 +301,17 @@ def certbot_conffile() -> None:
         site("cli.ini before certbot")
         fresh()
         # certbot_failed here means the nft table of the public stub site loaded first (K45).
-        site("site of a 3x-ui reserve", listen="public")
+        # A stand VM sits behind NAT: a documentation address on a dummy link stands in for
+        # the public IPv4 of a reserve.
+        link = ["ip", "link", "add", "kstub", "type", "dummy"]
+        subprocess.run(link, capture_output=True, check=False)
+        subprocess.run(["ip", "addr", "add", "198.51.100.77/32", "dev", "kstub"],
+                       capture_output=True, check=False)  # fmt: skip
+        subprocess.run(["ip", "link", "set", "kstub", "up"], capture_output=True, check=False)
+        try:
+            site("site of a 3x-ui reserve", listen="public")
+        finally:
+            subprocess.run(["ip", "link", "del", "kstub"], capture_output=True, check=False)
         fresh()
         # What the agent did before: nobody answers dpkg, stdin at EOF.
         old = subprocess.run(["apt-get", "install", "-y", "-q", "certbot"], env=env,
