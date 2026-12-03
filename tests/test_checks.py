@@ -55,6 +55,9 @@ RU_HOSTER = {"host.ru_hoster"}
 # Remnawave, its Happ profile in 3x-ui); the demo panels have none, so their scores stay.
 # Covered in test_ipcheck_direct.py.
 OLD_KERBEROS = {"sub.ipcheck", "xui.sub_ipcheck"}
+# K41: a finding only on a reserve server of 3x-ui KERBEROS reached (nodes.json); the demo has
+# none, so its score stays. Covered in test_reserve_hostkeys.py.
+RESERVE_KEYS = {"xui.reserve_hostkey"}
 
 
 @pytest.fixture(scope="module")
@@ -68,7 +71,7 @@ def results(data, check_id):
 
 def test_registry_is_section_10_2():
     run_checks(demo_input()[1])  # registers the rules
-    others = XUI_ONLY | RENEWALS | PROFILELESS | RU_HOSTER | OLD_KERBEROS
+    others = XUI_ONLY | RENEWALS | PROFILELESS | RU_HOSTER | OLD_KERBEROS | RESERVE_KEYS
     assert {item.check_id for item in REGISTRY} == SECTION_10_2 | others
 
 

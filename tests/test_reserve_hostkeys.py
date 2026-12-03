@@ -3,7 +3,7 @@ host key; the key screen says so and its keys are made anew while the reserve is
 (tech.md §7.6 «Новый сервер»), as `hostkeys.regenerate` on a node (§10.3)."""
 
 from helpers import flat, seen
-from test_one_button import GO, OUT, PANEL, titled
+from test_one_button import CHOOSE, GO, LOGIN, OUT, PANEL, titled
 from test_reserve_server import NEW, reserve_node, server_app
 from test_xui_flow import ROLLBACK, last_run
 
@@ -127,3 +127,90 @@ def test_a_reserve_kerberos_reached_before_gets_new_keys_too():
     assert not seen(term, t("xui_reserve.server.key_ok")), "the key was pinned before"
     [item] = [i for i in app.session.data["plan"] if i.fix_id == "xui.reserve"]
     assert item.params["newServer"]["regenerateKeys"]
+
+
+# -- K41: a reserve that is in place already ------------------------------------
+def reserve_in_place(keys):
+    """A reserve set up by K39 that kept the key of this server (its new keys did not come
+    up), then a second run of «Исправление» with `keys`."""
+    app, term = same_key_app(NEW + GO + PANEL + OUT)
+    reserve_node(app).state["confirm_fails"] = True
+    assert app.run("fix") == EXIT_PARTIAL
+    reserve_node(app).state["confirm_fails"] = False
+    term.frames.clear()
+    app.env.terminal.feed(*keys)
+    return app, term
+
+
+AGAIN = CHOOSE + LOGIN + ["enter", "esc"]  # S2, S4; the start screen asks only the domain
+
+
+def test_the_check_finds_a_reserve_with_this_servers_key():
+    app, term = reserve_in_place(AGAIN[:-1] + ["q", "enter"])
+    app.run("check")
+    [found] = [f for f in last_run(app)["findings"] if f["checkId"] == "xui.reserve_hostkey"]
+    assert not found["ok"] and found["target"] == f"node:{record_uuid(RESERVE_IP)}"
+    assert found["evidence"]["with"] == [app.env.state.node("local").name]
+    assert seen(term, t("check.xui.reserve_hostkey.short"))
+
+
+def test_fix_gives_the_reserve_in_place_new_keys():
+    app, term = reserve_in_place(AGAIN + GO + OUT)
+    old = reserve_node(app).host_key
+    assert app.run("fix") == EXIT_OK
+    [item] = [i for i in app.session.data["plan"] if i.fix_id == "hostkeys.regenerate"]
+    assert item.selected and item.node_uuid == record_uuid(RESERVE_IP)
+    assert reserve_node(app).host_key.blob != old.blob
+    assert app.env.state.pinned(RESERVE_IP, 22) == reserve_node(app).host_key.blob
+    assert key_change(app)["state"] == "confirmed"
+    assert t("s9.save.hostkeys", nodes=RESERVE_IP) in flat(titled(term, "done.title")[-1])
+    found = [f for f in last_run(app)["findingsAfter"] if f["checkId"] == "xui.reserve_hostkey"]
+    assert found and all(f["ok"] for f in found)
+
+
+def test_a_third_run_plans_nothing_for_the_reserve():
+    app, _term = reserve_in_place(AGAIN + GO + OUT)
+    assert app.run("fix") == EXIT_OK
+    app.env.terminal.feed(*(AGAIN + ["q", "enter"]))
+    app.run("fix")
+    assert not any(i.fix_id == "hostkeys.regenerate" for i in app.session.data["plan"])
+
+
+def test_rollback_of_the_second_run_brings_the_old_key_back():
+    app, _term = reserve_in_place(AGAIN + GO + OUT)
+    old = reserve_node(app).host_key
+    assert app.run("fix") == EXIT_OK
+    app.env.terminal.feed(*ROLLBACK)
+    assert app.run("rollback") == EXIT_OK
+    assert reserve_node(app).host_key == old
+    assert app.env.state.pinned(RESERVE_IP, 22) == old.blob
+
+
+def test_the_rule_compares_the_reserves_with_the_servers_kerberos_knows():
+    from types import SimpleNamespace
+
+    from kerberos.checks import CheckInput
+    from kerberos.checks.rules import xui_reserve_hostkey
+
+    def server(uuid, fp, name=""):
+        address = uuid.partition(":")[2] or "127.0.0.1"
+        return {"uuid": uuid, "name": name or address, "address": address, "fingerprint": fp}
+
+    data = CheckInput(snapshot=SimpleNamespace(kind="3x-ui"), nodes=[])
+    data.server_keys = [
+        server("local", "A", "main"),
+        server("reserve:192.0.2.7", "A"),
+        server("reserve:192.0.2.8", "B"),
+        server("reserve:192.0.2.9", "B"),
+    ]
+    found = {f["target"]: f for f in xui_reserve_hostkey(data)}
+    assert set(found) == {
+        "node:reserve:192.0.2.7",
+        "node:reserve:192.0.2.8",
+        "node:reserve:192.0.2.9",
+    }, "this server itself is no finding"
+    assert found["node:reserve:192.0.2.7"]["evidence"]["with"] == ["main"]
+    assert found["node:reserve:192.0.2.8"]["evidence"]["with"] == ["192.0.2.9"]
+    assert not any(f["ok"] for f in found.values())
+    data.server_keys = data.server_keys[:1] + data.server_keys[2:3]
+    assert [f["ok"] for f in xui_reserve_hostkey(data)] == [True]

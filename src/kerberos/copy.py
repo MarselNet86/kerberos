@@ -587,6 +587,13 @@ TEXT: dict[str, str] = {
     "check.fleet.shared_hostkey.threat": (
         "Сканеры собирают ключи SSH и по ним связывают ваши серверы между собой"
     ),
+    "check.xui.reserve_hostkey.title": "У резервного сервера такой же ключ сервера, как у {with}",
+    "check.xui.reserve_hostkey.threat": (
+        "Сканеры собирают ключи SSH и по одинаковому ключу находят резерв вместе с основным "
+        "сервером: заблокируют оба сразу"
+    ),
+    "check.xui.reserve_hostkey.how": "KERBEROS перевыпустит ключи сервера на резерве",
+    "check.xui.reserve_hostkey.short": "один ключ сервера с резервом",
     "check.fleet.one_zone.title": "Домены трёх и больше нод в одной зоне {zone}",
     "check.fleet.one_zone.threat": (
         "Сертификаты публикуются в открытых журналах, и по общей зоне находят все ноды разом"

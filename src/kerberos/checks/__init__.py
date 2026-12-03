@@ -40,6 +40,9 @@ class CheckInput:
     panel_ssh: Optional[dict] = None  # `sshd -T` of the panel server
     panel_page: Optional[HttpResult] = None
     panel_proxy: Optional[dict] = None  # the Caddy in front of the panel (§10.10)
+    # K41: the servers of nodes.json with the host key KERBEROS pinned for them:
+    # {uuid, name, address, fingerprint}; reserve servers of 3x-ui have the uuid reserve:<address>
+    server_keys: list = field(default_factory=list)
 
     # -- helpers shared by the rules --------------------------------------
     def node_data(self, uuid: str) -> Optional[NodeData]:

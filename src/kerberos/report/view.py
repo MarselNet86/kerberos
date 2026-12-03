@@ -110,7 +110,9 @@ GROUPED = ("fleet.same_asn", "fleet.same_24", "fleet.shared_hostkey")
 
 def node_name(finding: Finding, node_names: dict) -> str:
     kind, _, ref = finding["target"].partition(":")
-    return node_names.get(ref, ref[:8]) if kind == "node" else ""
+    if kind != "node":
+        return ""
+    return node_names.get(ref) or reserve_address(ref) or ref[:8]
 
 
 def _clusters(findings: list[Finding], node_names: dict) -> dict[str, str]:

@@ -209,11 +209,30 @@ class Collector:
                 from kerberos.fixes.portal import detect_caddy
 
                 data.panel_proxy = detect_caddy(host, domain)  # read only
+        if self.snapshot.kind == "3x-ui" and getattr(self.env, "state", None) is not None:
+            data.server_keys = server_keys(self.env.state)
         masker = getattr(self.env, "masker", None)
         if masker is not None:
             # Names only the nodes know (their sites, certificates) are masked like the panel's.
             masker.register(*node_names(data))
         return data
+
+
+def server_keys(state: Any) -> list[dict]:
+    """K41: the host keys of the servers KERBEROS reached, as it pinned them: no connection,
+    the key is the one KERBEROS checks on every login (§8.1)."""
+    from kerberos.nodes.keys import fingerprint
+
+    result = []
+    for uuid, record in sorted(state.nodes().items()):
+        if record.access != "ok":
+            continue
+        target = record.target(record.address)
+        blob = state.pinned(target.address, target.port)
+        if blob:
+            result.append({"uuid": uuid, "name": record.name, "address": record.address,
+                           "fingerprint": fingerprint(blob)})  # fmt: skip
+    return result
 
 
 def node_names(data: CheckInput) -> list[str]:

@@ -14,6 +14,7 @@ from typing import Optional
 from kerberos.checks import CheckInput, reality_port, spec
 from kerberos.fixes.model import Finding
 from kerberos.fixes.own_profile import needs_own, other_inbounds, profile_name, squad_params
+from kerberos.state import reserve_address
 
 # §10.1, with access.admin_keys first: the person's own key reaches the node
 # before ssh.key_only turns password login off.
@@ -175,6 +176,13 @@ def build_plan(
         kind, _, ref = finding["target"].partition(":")
         if kind != "node" or fix_id in PANEL_NODE_FIXES:
             panel_item(items, finding, data)
+            continue
+        if reserve_address(ref):
+            # K41: a reserve server of 3x-ui; its record in nodes.json is the way in.
+            reserve = items.setdefault((finding["target"], fix_id), PlanItem(
+                fix_id, finding["target"], ref, {"address": reserve_address(ref)},
+                finding["risk"]))  # fmt: skip
+            reserve.checks.append(finding["checkId"])
             continue
         node = data.node_data(ref)
         if node is None or node.facts is None or node.access != "ok":

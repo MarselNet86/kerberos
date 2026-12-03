@@ -24,6 +24,7 @@ from kerberos.fixes.plan import PlanItem
 from kerberos.flow import EXIT_INTERRUPTED, EXIT_OK, EXIT_PARTIAL, EXIT_ROLLBACK_FAILED
 from kerberos.nodes import schema
 from kerberos.nodes.transport import NodeAgentError, Target, TransportError
+from kerberos.state import reserve_address
 
 CONFIRM_WINDOW = 60
 LOCAL_ADDRESS = "127.0.0.1"  # the 3x-ui server reaching itself (§7.6)
@@ -203,6 +204,9 @@ class Engine:
             kind = SelfStealXui if self.session.snapshot.kind == "3x-ui" else SelfSteal
             kind(self, item).run()
             return
+        if reserve_address(item.node_uuid or ""):
+            self.reserve_keys(item)
+            return
         target = self.target(item.node_uuid or "")
         change: Change = {
             "changeId": str(uuid.uuid4()),
@@ -357,6 +361,23 @@ class Engine:
         self.save()
         return previous, True
 
+    def reserve_keys(self, item: PlanItem) -> None:
+        """K41: `xui.reserve_hostkey` — new host keys on a reserve server of 3x-ui that is in
+        place already; nodes.json holds the way in."""
+        self.event("backup", item, "running")
+        record = self.env.state.node(item.node_uuid or "")
+        if record is None or record.access != "ok":
+            self.failed += 1
+            self.event("backup", item, "failed", "no_access")
+            return
+        self.note(item, "log.hostkeys", address=reserve_address(record.uuid))
+        failure = self.regenerate_reserve_keys(item, record.target(record.address))
+        if failure is not None:
+            self.event("confirm", item, "rolled_back", failure)
+            return
+        for step in ("backup", "apply", "confirm", "check"):
+            self.event(step, item, "ok")
+
     def regenerate_reserve_keys(self, item: PlanItem, target: Target) -> Optional[str]:
         """K40 (§7.6 «Новый сервер»): a reserve server from the image of a server KERBEROS
         already knows shows the same host key, and scanners link the two by it. Its keys are
@@ -410,6 +431,11 @@ class Engine:
                 self.failed += 1
             return reason
         self.finish(change, "confirmed")
+        data = self.session.data.get("input")
+        if data is not None:
+            from kerberos.checks.collect import server_keys
+
+            data.server_keys = server_keys(self.env.state)  # the findings after see the new key
         self.note(item, "log.hostkeys_done", address=target.name,
                   fingerprint=new_fingerprint(change))  # fmt: skip
         return None
