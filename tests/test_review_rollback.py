@@ -408,3 +408,30 @@ def test_port_rollback_protocol(rollback, confirm, result, calls):
     assert [c[0] for c in env.transport.calls] == calls
     if "confirm" in calls:
         assert ("confirm", 22, True) in env.transport.calls, "a new connection to the old port"
+
+
+# -- K43: packages a rollback left installed are named in the summary and the report -------
+def test_rollback_names_the_packages_it_kept():
+    nodes = demo_nodes()
+    app, term = fixed(DEFAULT_APPLY, nodes)
+    first = last_run(app)
+    fail2ban = next(c for c in changes_of(first, uuid_of(app, "nl-1"))
+                    if c["fixId"] == "fail2ban.sshd")  # fmt: skip
+    original = nodes["nl-1"].handlers["rollback"]
+
+    def rollback(node, args, data):
+        answer = original(node, args, data)
+        if args[0] == fail2ban["changeId"]:
+            kept = [{"name": "whois", "reason": "depends"}]
+            answer = {**answer, "details": {**answer["details"], "packagesKept": kept}}
+        return answer
+
+    nodes["nl-1"].handlers["rollback"] = rollback
+    app.env.terminal.feed(*ROLLBACK, "x")
+    assert app.run("rollback") == EXIT_OK
+    line = t("rb.packages_kept", list=t("packages.kept.depends", name="whois"))
+    assert seen(term, line)
+    report = last_run(app)
+    assert report["mode"] == "rollback"
+    path = RunStore(app.env.state, app.env.clock).path(report["runId"]) / "report.md"
+    assert line in path.read_text(encoding="utf-8")
