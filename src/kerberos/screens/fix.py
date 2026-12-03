@@ -738,6 +738,10 @@ def ask_reserve_panel(app: App, session: Session, item: PlanItem, title: str) ->
             if state["focus"] < len(fields) - 1:
                 state["focus"] += 1
                 return None
+            for i, field in enumerate(fields):  # a field left wrong above, via Tab
+                if field.handle("enter") is None:
+                    state["focus"] = i
+                    return None
             return "submit"
         fields[state["focus"]].handle(key)
         state["error"] = None
@@ -1867,7 +1871,7 @@ def step_done(app: App, session: Session) -> Any:
         return None
 
     keys = (("↑↓ PgDn", t("keys.scroll")), (t("keys.space"), t("keys.details")),
-            ("s", t("keys.full_report")), ("Enter", t("keys.menu")),
+            ("s", t("keys.full_report")), ("Enter", app.end_key()),
             ("?", t("keys.help")))  # fmt: skip
     app.screen_help = t("help.s9")
     try:
