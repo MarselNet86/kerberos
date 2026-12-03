@@ -14,11 +14,13 @@ import json
 from kerberos.demo.nodes import auth_methods_of, base_facts, give_agent, listening
 from kerberos.host import CommandResult
 from kerberos.nodes.fake import FakeNode
+from kerberos.nodes.fake_reserve import reserve_server
 from kerberos.nodes.keys import PublicKey, demo_blob
 from kerberos.panel.discover import XUI_BIN, XUI_DB
 from kerberos.panel.xui_fake import FakeXui, raw_inbound
 
 XUI_IP = "203.0.113.50"
+RESERVE_IP = "203.0.113.60"  # K39: a clean server «Добавить резервный сервер…» can take
 XUI_NAME = "vpn-1"
 XUI_VERSION = "3.11.0"
 XUI_DOMAIN = "vpn.example.com"  # free for self-steal in the demo: A points to XUI_IP
@@ -205,5 +207,9 @@ def attach_xui(env) -> None:
     prober.by_address[node.address] = node
     prober.aliases[XUI_IP] = node.address
     prober.xui = env.xui_transport
+    # K39: a fresh server for the reserve, root by password; KERBEROS installs 3x-ui there.
+    reserve = reserve_server("reserve-1", RESERVE_IP, env.xui_transport.remotes,
+                             panel_ip=XUI_IP)  # fmt: skip
+    env.transport.nodes[reserve.address] = reserve
     prober.dns[XUI_DOMAIN] = [XUI_IP]
     prober.pings[XUI_IP] = True

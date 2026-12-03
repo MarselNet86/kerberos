@@ -23,6 +23,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SOURCE = os.path.join(HERE, "..", "..", "src", "kerberos", "agent.py")
 AGENT = "/usr/local/sbin/kerberos-agent"
 PANEL = "198.51.100.5"  # documentation address standing in for the panel server
+# K39: the 3x-ui release KERBEROS installs on a reserve server (tech.md §7.6); only the
+# agent reaches the VM, so the pin lives here too (tests/test_stand_pins.py compares).
+XUI_RELEASE = "3.12.0"
+XUI_SHA256 = {
+    "amd64": "1ec662ba9339c97e827e8f6ddf6f3487421203dc95151bb587f68399416bafd2",
+    "arm64": "0c86dbb958849a92f0c80203267b74055cb1783066fba5570784ab30b82d10c3",
+}
 results: list = []
 
 
@@ -273,6 +280,45 @@ def certbot_conffile() -> None:
                 os.remove(path)
 
 
+def xui_install(before: dict) -> None:
+    """K39: 3x-ui on a reserve server, open to the main server only."""
+    if agent("xui-node")[1].get("present"):
+        print("skip  xui.install: 3x-ui is already on this VM")
+        return
+
+    def node() -> dict:
+        return agent("xui-node")[1]
+
+    def installed(_f: dict) -> bool:
+        info = node()
+        return (info.get("present") is True and info.get("version") == XUI_RELEASE
+                and info.get("tls") is True and len(info.get("pin") or "") == 64
+                and info.get("port") in info.get("listening", [])
+                and "inet kerberos_xui_panel" in facts()["nftTables"])  # fmt: skip
+
+    def gone(f: dict) -> bool:
+        return (node().get("present") is False and not os.path.exists("/usr/local/x-ui")
+                and "inet kerberos_xui_panel" not in f["nftTables"])  # fmt: skip
+
+    def token_is_given() -> bool:
+        code, answer = agent("xui-token")
+        return code == 0 and len(str(answer.get("token") or "")) >= 16
+
+    def shown(_f: dict) -> str:
+        return json.dumps({k: v for k, v in node().items() if k != "pin"})
+
+    params = {"version": XUI_RELEASE, "sha256": XUI_SHA256}
+    cycle("xui.install", params, installed, gone, describe=shown)
+    change = str(uuid.uuid4())
+    code, answer = agent("apply", "xui.install", change, payload=params)
+    report("xui-token gives a node-sync token", code == 0 and token_is_given())
+    env = open("/etc/x-ui/install-result.env").read() if code == 0 else ""
+    report("the panel login stays in install-result.env only", code == 0
+           and os.stat("/etc/x-ui/install-result.env").st_mode & 0o777 == 0o600
+           and "XUI_PASSWORD=" in env and "XUI_PASSWORD" not in json.dumps(answer))  # fmt: skip
+    agent("rollback", change)
+
+
 def main() -> int:
     if os.geteuid() != 0:
         print("run as root on a stand VM")
@@ -315,6 +361,7 @@ def main() -> int:
     agent("rollback", change)
     edge_filter()
     certbot_conffile()
+    xui_install(before)
 
     if before["nodeApi"]["port"] and before["remnanode"].get("network") == "host":
         cycle("node_api.panel_only", {"port": before["nodeApi"]["port"], "panelIp": PANEL},

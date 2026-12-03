@@ -27,17 +27,21 @@ import ipaddress
 import json
 import os
 import platform
+import posixpath
 import re
+import secrets
 import shlex
+import shutil
 import socket
 import ssl
 import subprocess
 import sys
+import tarfile
 import time
 from typing import Any, Callable, Optional
 
 PROTOCOL = 1
-AGENT_VERSION = "0.12.0"
+AGENT_VERSION = "0.13.0"
 AGENT_PATH = "/usr/local/sbin/kerberos-agent"
 STATE_DIR = "/var/lib/kerberos"
 
@@ -46,7 +50,8 @@ ERROR_CODES = frozenset(
     port_busy bridge_network docker_published mptcp_absent port80_busy certbot_failed
     nginx_test_failed realip_enabled apt_failed change_conflict no_backup backup_damaged
     not_implemented command_failed panel_not_peer acme_check_failed acme_standalone
-    certbot_hook panel_local""".split()
+    certbot_hook panel_local xui_present xui_arch download_failed xui_failed
+    xui_old""".split()
 )
 
 FIX_ID = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$")
@@ -107,6 +112,8 @@ class System:
         fetch: Optional[Callable[..., tuple]] = None,
         now: Optional[Callable[[], float]] = None,
         http: Optional[Callable[[str, str, str], tuple]] = None,
+        download: Optional[Callable[[str, str, float], None]] = None,
+        sleep: Optional[Callable[[float], None]] = None,
     ) -> None:
         self.root = root
         self._run = run
@@ -114,6 +121,8 @@ class System:
         self.fetch = fetch or https_get
         self.now = now or time.time
         self.http = http or http_local
+        self.download = download or download_file
+        self.sleep = sleep or time.sleep
 
     def path(self, path: str) -> str:
         return os.path.join(self.root, path.lstrip("/"))
@@ -1028,6 +1037,22 @@ def collect_watch(system: System, port: Optional[int] = None) -> dict:
     }
 
 
+def download_file(url: str, path: str, timeout: float) -> None:
+    """A release archive into `path`, streamed; OSError when it does not come whole in time."""
+    import urllib.request
+
+    deadline = time.monotonic() + timeout
+    request = urllib.request.Request(url, headers={"User-Agent": f"kerberos-agent/{AGENT_VERSION}"})
+    with urllib.request.urlopen(request, timeout=30) as response, open(path, "wb") as fh:
+        while True:
+            if time.monotonic() > deadline:
+                raise OSError("the download took too long")
+            chunk = response.read(1 << 20)
+            if not chunk:
+                break
+            fh.write(chunk)
+
+
 def https_get(host: str, port: int, sni: str, path: str, timeout: float = 10.0) -> tuple:
     """GET over TLS with a chosen SNI; the certificate is not checked (local stub)."""
     context = ssl.create_default_context()
@@ -1200,6 +1225,11 @@ class Plan:
 
     def step_run(self, argv: list, code: str = "command_failed", timeout: float = 120) -> None:
         self.steps.append(("run", argv, code, timeout))
+
+    def step_call(self, work: Callable[[System], None]) -> None:
+        """An ordered step done by the agent itself (K39: download, unpack, settings with
+        secrets): it raises AgentError with its own code, never with its arguments."""
+        self.steps.append(("call", work))
 
 
 FIXES: dict = {}
@@ -1489,6 +1519,8 @@ def cmd_apply(system: System, args: list, data: dict) -> dict:
         for step in plan.steps:
             if step[0] == "write":
                 system.write(step[1], step[2], step[3])
+            elif step[0] == "call":
+                step[1](system)
             elif not system.run(step[1], timeout=step[3]).ok:
                 raise AgentError(step[2], " ".join(step[1]))
         if plan.moves:
@@ -3935,6 +3967,315 @@ def fix_admin_keys(system: System, params: dict) -> Plan:
     return plan
 
 
+# -- K39: 3x-ui on a reserve server (§7.6 «Новый сервер», §10.3) --------------------
+XUI_DIR = "/usr/local/x-ui"
+XUI_BIN = XUI_DIR + "/x-ui"
+XUI_DB_DIR = "/etc/x-ui"
+XUI_SCRIPT = "/usr/bin/x-ui"
+XUI_UNIT = "/etc/systemd/system/x-ui.service"
+XUI_LOG_DIR = "/var/log/x-ui"
+XUI_CERT = XUI_DB_DIR + "/kerberos-panel.crt"
+XUI_KEY = XUI_DB_DIR + "/kerberos-panel.key"
+XUI_RESULT = XUI_DB_DIR + "/install-result.env"
+XUI_DEFAULTS = "/etc/default/x-ui"
+XUI_ARCHIVE = STATE_DIR + "/x-ui.tar.gz"
+XUI_STAGING = "/usr/local/.kerberos-x-ui"
+XUI_URL = "https://github.com/MHSanaei/3x-ui/releases/download/v{version}/x-ui-linux-{arch}.tar.gz"
+XUI_ARCH = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}
+XUI_SUB_PORT = 2096  # the subscription of 3x-ui v3 is on by default: only the main reads it
+XUI_PORTS = (20000, 32767)
+XUI_GUARD = "inet kerberos_xui_panel"
+XUI_TOKEN_NAME = "kerberos-node"
+XUI_TOKEN_SINCE = (3, 9)  # -tokenScope of `x-ui setting -getApiToken`
+XUI_WAIT = 60.0
+XUI_DOWNLOAD_WAIT = 600.0
+XUI_VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+XUI_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789"
+# The whole undo of an install, in one command that cannot fail halfway: x-ui is not there
+# yet when the download fails, and `systemctl disable` of a missing unit would count as a
+# failed undo.
+XUI_UNDO = (
+    f"systemctl disable --now x-ui 2>/dev/null; "
+    f"rm -rf {XUI_DIR} {XUI_DB_DIR} {XUI_LOG_DIR} {XUI_SCRIPT} {XUI_UNIT} {XUI_STAGING} "
+    f"{XUI_ARCHIVE}; systemctl daemon-reload"
+)
+
+
+def random_word(length: int) -> str:
+    return "".join(secrets.choice(XUI_ALPHABET) for _ in range(length))
+
+
+def xui_arch(system: System) -> str:
+    """The name of the archive of 3x-ui for this processor, else what `uname -m` says."""
+    machine = system.run(["uname", "-m"]).stdout.strip()
+    return XUI_ARCH.get(machine, machine or "unknown")
+
+
+def xui_command(system: System, *args: str) -> list:
+    """The panel's own CLI with XUI_DB_FOLDER of its unit, as the unit runs it."""
+    env = parse_env_file(system.read(XUI_DEFAULTS) or "")
+    folder = env.get("XUI_DB_FOLDER", "").strip()
+    argv = [XUI_BIN, *args]
+    return ["env", f"XUI_DB_FOLDER={folder}", *argv] if folder else argv
+
+
+def parse_env_file(text: str) -> dict:
+    values = {}
+    for line in text.splitlines():
+        key, sep, value = line.strip().partition("=")
+        if sep and key and not key.startswith("#"):
+            values[key.strip()] = value.strip().strip("'\"")
+    return values
+
+
+def xui_version(system: System) -> str:
+    match = re.search(r"(\d+\.\d+\.\d+)", system.run([XUI_BIN, "-v"], timeout=20).stdout or "")
+    return match.group(1) if match else ""
+
+
+def version_tuple(version: str) -> tuple:
+    return tuple(int(x) for x in version.split(".")) if XUI_VERSION_RE.match(version) else ()
+
+
+def cert_pin(system: System, path: str) -> str:
+    """sha256 of the certificate (DER), hex: what 3x-ui pins for a node (tlsVerifyMode pin)."""
+    text = system.read(path) or ""
+    match = re.search(r"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----", text, re.S)
+    if not match:
+        return ""
+    try:
+        return sha256_bytes(ssl.PEM_cert_to_DER_cert(match.group(0)))
+    except ValueError:
+        return ""
+
+
+def tcp_listening(system: System) -> list:
+    sockets = parse_ss_listen(system.run(["ss", "-Hlntup"]).stdout)
+    return sorted({s["port"] for s in sockets if s["proto"] == "tcp" and s["port"]})
+
+
+def xui_settings(system: System) -> dict:
+    """Port, base path and certificate of the panel, from its CLI (no password: -show
+    prints none, unlike the menu of x-ui.sh)."""
+    shown = system.run(xui_command(system, "setting", "-show", "true"), timeout=60).stdout or ""
+    cert = system.run(xui_command(system, "setting", "-getCert", "true"), timeout=60).stdout or ""
+    port = re.search(r"^port:\s*(\d+)", shown, re.M)
+    path = re.search(r"^webBasePath:\s*(\S*)", shown, re.M)
+    cert_file = re.search(r"^cert:\s*(\S+)", cert, re.M)
+    return {
+        "port": int(port.group(1)) if port else None,
+        "basePath": f"/{path.group(1).strip('/')}/" if path and path.group(1).strip("/") else "/",
+        "cert": cert_file.group(1) if cert_file else "",
+    }
+
+
+def cmd_xui_node(system: System, args: list, data: Any) -> dict:
+    """K39: 3x-ui on this server, as the form of the reserve needs it (§9.1)."""
+    present = system.exists(XUI_BIN)
+    answer: dict = {"present": present, "version": "", "port": None, "basePath": "/",
+                    "tls": False, "pin": "", "arch": xui_arch(system),
+                    "listening": tcp_listening(system)}  # fmt: skip
+    if present:
+        settings = xui_settings(system)
+        pin = cert_pin(system, settings["cert"]) if settings["cert"] else ""
+        answer.update(version=xui_version(system), port=settings["port"],
+                      basePath=settings["basePath"], tls=bool(pin), pin=pin)  # fmt: skip
+    return answer
+
+
+def cmd_xui_token(system: System, args: list, data: Any) -> dict:
+    """K39: the node-sync token of this panel, named kerberos-node: a new one each time,
+    the old one of that name stops working. KERBEROS keeps it in memory only."""
+    if not system.exists(XUI_BIN):
+        raise AgentError("xui_failed", "no 3x-ui on this server")
+    version = xui_version(system)
+    if not version_tuple(version) or version_tuple(version) < XUI_TOKEN_SINCE:
+        raise AgentError("xui_old", version or "unknown version")
+    argv = xui_command(system, "setting", "-getApiToken", "true", "-tokenName", XUI_TOKEN_NAME,
+                       "-tokenScope", "node-sync")  # fmt: skip
+    out = system.run(argv, timeout=60)
+    match = re.search(r"^apiToken:\s*(\S+)\s*$", out.stdout or "", re.M)
+    if not out.ok or not match:
+        raise AgentError("xui_failed", "the panel gave no token")
+    return {"token": match.group(1)}
+
+
+def xui_members(tar: tarfile.TarFile) -> list:
+    """Only x-ui/…: no absolute path, no `..`, no link out of the folder, no device."""
+    members = []
+    for member in tar.getmembers():
+        parts = member.name.split("/")
+        if member.name.startswith("/") or ".." in parts or parts[0] != "x-ui":
+            raise AgentError("xui_failed", "the archive holds a path out of x-ui/")
+        if member.issym() or member.islnk():
+            base = posixpath.dirname(member.name) if member.issym() else ""
+            target = posixpath.normpath(posixpath.join(base, member.linkname))
+            inside = target == "x-ui" or target.startswith("x-ui/")
+            if member.linkname.startswith("/") or not inside:
+                raise AgentError("xui_failed", "a link of the archive leads out of x-ui/")
+        elif not (member.isfile() or member.isdir()):
+            raise AgentError("xui_failed", "the archive holds a device or a pipe")
+        members.append(member)
+    return members
+
+
+def xui_fetch(system: System, url: str, sha: str) -> None:
+    """The archive of the release, checked against the sha256 of tech.md before use."""
+    archive = system.path(XUI_ARCHIVE)
+    os.makedirs(os.path.dirname(archive), mode=0o700, exist_ok=True)
+    try:
+        system.download(url, archive, XUI_DOWNLOAD_WAIT)
+    except OSError as exc:
+        with contextlib.suppress(OSError):
+            os.remove(archive)
+        raise AgentError("download_failed", f"{url}: {type(exc).__name__}") from exc
+    digest = hashlib.sha256()
+    with open(archive, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(chunk)
+    if digest.hexdigest() != sha:
+        os.remove(archive)
+        raise AgentError("sha_mismatch", "the archive of 3x-ui is not the one tech.md names")
+
+
+def xui_unpack(system: System, arch: str) -> None:
+    """Into /usr/local/x-ui as the installer of 3x-ui lays it out: the panel, its x-ui.sh
+    as /usr/bin/x-ui, its unit for Debian and Ubuntu."""
+    archive, staging = system.path(XUI_ARCHIVE), system.path(XUI_STAGING)
+    shutil.rmtree(staging, ignore_errors=True)
+    try:
+        os.makedirs(staging, mode=0o755)
+        with tarfile.open(archive, "r:gz") as tar:
+            members = xui_members(tar)
+            if hasattr(tarfile, "data_filter"):
+                tar.extractall(staging, members=members, filter="data")
+            else:  # Python before the extraction filters: xui_members checked every path
+                tar.extractall(staging, members=members)
+        unpacked = os.path.join(staging, "x-ui")
+        if not os.path.isfile(os.path.join(unpacked, "x-ui")):
+            raise AgentError("xui_failed", "the archive holds no x-ui")
+        os.replace(unpacked, system.path(XUI_DIR))
+    except (OSError, tarfile.TarError) as exc:
+        raise AgentError("xui_failed", f"unpack: {type(exc).__name__}") from exc
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+        with contextlib.suppress(OSError):
+            os.remove(archive)
+    for name in ("x-ui", "x-ui.sh", f"bin/xray-linux-{arch}"):
+        full = system.path(f"{XUI_DIR}/{name}")
+        if os.path.isfile(full):
+            os.chmod(full, 0o755)
+    script = system.read_bytes(f"{XUI_DIR}/x-ui.sh")
+    unit = system.read_bytes(f"{XUI_DIR}/x-ui.service.debian")
+    if script is None or unit is None:
+        raise AgentError("xui_failed", "the archive holds no x-ui.sh or unit")
+    system.write_bytes(XUI_SCRIPT, script, 0o755)
+    system.write_bytes(XUI_UNIT, unit, 0o644)
+    os.makedirs(system.path(XUI_LOG_DIR), mode=0o755, exist_ok=True)
+
+
+def xui_configure(system: System, login: dict) -> None:
+    """Login, port, path and certificate through the panel's CLI, read back: it prints its
+    errors and exits with 0. The password is in no message (tech.md §9.4)."""
+    os.chmod(system.path(XUI_KEY), 0o600)
+    system.run(xui_command(system, "setting", "-username", login["username"], "-password",
+                           login["password"], "-port", str(login["port"]), "-webBasePath",
+                           login["path"], "-webCert", XUI_CERT, "-webCertKey", XUI_KEY),
+               timeout=60)  # fmt: skip
+    settings = xui_settings(system)
+    if settings["port"] != login["port"] or settings["basePath"] != f"/{login['path']}/":
+        raise AgentError("xui_failed", "the panel did not take its settings")
+
+
+def xui_wait(system: System, port: int) -> None:
+    deadline = system.now() + XUI_WAIT
+    while port not in tcp_listening(system):
+        if system.now() > deadline:
+            raise AgentError("xui_failed", f"the panel did not open port {port}")
+        system.sleep(1)
+
+
+def install_result(login: dict, address: str) -> str:
+    """The file the installer of 3x-ui leaves (install.sh write_install_result): the person
+    finds the login of the reserve's panel there."""
+    host = f"[{address}]" if ":" in address else address
+    url = f"https://{host}:{login['port']}/{login['path']}/"
+    values = {"XUI_USERNAME": login["username"], "XUI_PASSWORD": login["password"],
+              "XUI_PANEL_PORT": str(login["port"]), "XUI_WEB_BASE_PATH": login["path"],
+              "XUI_ACCESS_URL": url}  # fmt: skip
+    return "".join(f"{key}={shlex.quote(value)}\n" for key, value in values.items())
+
+
+def server_address(system: System) -> str:
+    """The address the session came to: the reserve as the main server reaches it."""
+    parts = system.environ.get("SSH_CONNECTION", "").split()
+    return plain_ip(parts[2]) if len(parts) >= 3 else ""
+
+
+@fix("xui.install")
+def fix_xui_install(system: System, params: dict) -> Plan:
+    """K39: 3x-ui of a pinned release on a server without it, its panel open only to the
+    main server, which adds it as a node."""
+    version = str(params.get("version") or "")
+    hashes = params.get("sha256")
+    if not XUI_VERSION_RE.match(version) or not isinstance(hashes, dict):
+        raise AgentError("bad_params", "version, sha256")
+    if system.exists(XUI_DIR) or system.exists(XUI_DB_DIR):
+        raise AgentError("xui_present", "3x-ui is on this server already")
+    arch = xui_arch(system)
+    sha = str(hashes.get(arch) or "")
+    if not SHA256_RE.match(sha):
+        raise AgentError("xui_arch", arch)
+    main = address_param(system, {})
+    v4, v6 = parse_ip_addr(system.run(["ip", "-j", "addr", "show"]).stdout)
+    if ipaddress.ip_address(main).is_loopback or plain_ip(main) in v4 + v6:
+        raise AgentError("panel_local", "the main server is this server")
+    taken = set(tcp_listening(system)) | {XUI_SUB_PORT}
+    free = [p for p in range(XUI_PORTS[0], XUI_PORTS[1] + 1) if p not in taken]
+    login = {"username": random_word(12), "password": random_word(20),
+             "port": secrets.choice(free), "path": random_word(18)}  # fmt: skip
+    plan = Plan("xui.install")
+    if needs_package(system, "openssl", "/usr/bin/openssl"):
+        plan.packages.append("openssl")
+    ports = f"{{ {login['port']}, {XUI_SUB_PORT} }}"
+    family = "ip6" if ":" in main else "ip"
+    nft_service(plan, "xui-panel", XUI_GUARD, [
+        f'iifname "lo" tcp dport {ports} accept',
+        f"tcp dport {ports} {family} saddr {main} counter accept",
+        f"tcp dport {ports} counter drop",
+    ], "the panel of 3x-ui only for the main server", system)  # fmt: skip
+    if parse_ufw(system.run(["ufw", "status", "verbose"]).stdout)["state"] == "active":
+        rule = ["from", main, "to", "any", "port", str(login["port"]), "proto", "tcp"]
+        plan.run(["ufw", "allow", *rule])
+        plan.undo_after.append(["ufw", "delete", "allow", *rule])
+    url = XUI_URL.format(version=version, arch=arch)
+    plan.step_call(lambda sys_: xui_fetch(sys_, url, sha))
+    plan.step_call(lambda sys_: xui_unpack(sys_, arch))
+    plan.step_call(lambda sys_: os.makedirs(sys_.path(XUI_DB_DIR), mode=0o700, exist_ok=True))
+    plan.step_run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt",
+                   "ec_paramgen_curve:prime256v1", "-nodes", "-days", "3650", "-subj",
+                   "/CN=kerberos-reserve", "-keyout", XUI_KEY, "-out", XUI_CERT],
+                  "xui_failed")  # fmt: skip
+    plan.step_write(XUI_RESULT, install_result(login, server_address(system) or "SERVER_IP"), 0o600)
+    plan.step_call(lambda sys_: xui_configure(sys_, login))
+    plan.step_run(["systemctl", "daemon-reload"], "xui_failed")
+    plan.step_run(["systemctl", "enable", "--now", "x-ui"], "xui_failed")
+    plan.step_call(lambda sys_: xui_wait(sys_, login["port"]))
+    plan.undo_before.append(["sh", "-c", XUI_UNDO])
+    plan.details = {"version": version, "arch": arch, "port": login["port"],
+                    "basePath": f"/{login['path']}/"}  # fmt: skip
+
+    def pinned(sys_: System) -> dict:
+        pin = cert_pin(sys_, XUI_CERT)
+        if not pin:
+            raise AgentError("xui_failed", "no certificate of the panel")
+        return {"pin": pin}
+
+    plan.after = pinned
+    return plan
+
+
 # -- commands ---------------------------------------------------------------
 def cmd_version(system: System, args: list[str], data: Any) -> dict:
     return {
@@ -3973,6 +4314,8 @@ COMMANDS: dict[str, tuple[Callable[[System, list[str], Any], dict], tuple, Optio
     "rollback": (cmd_rollback, (CHANGE_ID,), None),
     "undo": (cmd_undo, (CHANGE_ID,), None),
     "update": (cmd_update, (SHA256,), "bytes"),
+    "xui-node": (cmd_xui_node, (), None),
+    "xui-token": (cmd_xui_token, (), None),
 }
 
 

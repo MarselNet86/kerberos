@@ -22,12 +22,20 @@ an API token of it (scope node-sync, v3.7+), typed in the window, go to `nodes/a
 panel probes the node and adopts its inbounds a few seconds later. The token passes in that
 call only. A rollback leaves the node in the panel: 3x-ui deletes a node only once it has no
 inbounds left there, and taking them out of the panel would take them off the reserve too.
+
+In 3x-ui a node is 3x-ui on the other server (K39): KERBEROS logs in to that server as S4
+does, its agent installs the pinned release when there is none (`xui.install`), and mints the
+node-sync token with the panel's own command (`xui-token`, v3.9+). The node is added with
+the sha256 of its panel's certificate pinned; with no inbound of the main's kind there,
+KERBEROS makes one on the node through this panel, for a foreign site from a short list.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
+import secrets
 from typing import Any, Callable, Optional
 
 from kerberos.fixes.panel_changes import diff_text, load_snapshot
@@ -42,6 +50,18 @@ HAPP_REGEX = r"(?i)\bhapp\b"  # the matcher 3x-ui itself uses for Happ (internal
 HAPP_AGENT = "Happ/3.0.0"
 NODE_NAME = "kerberos-reserve"
 ADOPT_TRIES, ADOPT_WAIT = 12, 5  # the panel adopts a new node's inbounds at its next sync
+# K39: the release KERBEROS installs on a new reserve server (tech.md §7.6 «Новый сервер»).
+RELEASE = "3.12.0"
+RELEASE_SHA256 = {
+    "amd64": "1ec662ba9339c97e827e8f6ddf6f3487421203dc95151bb587f68399416bafd2",
+    "arm64": "0c86dbb958849a92f0c80203267b74055cb1783066fba5570784ab30b82d10c3",
+}
+TOKEN_SINCE = (3, 9)  # x-ui setting -getApiToken -tokenScope node-sync
+ADD_TRIES, ADD_WAIT = 6, 5  # a panel just installed may still be starting
+NEW_ADOPT_TRIES = 3  # an existing 3x-ui's inbounds, before KERBEROS makes one
+REALITY_SITES = ("www.microsoft.com", "www.apple.com", "www.nvidia.com", "www.amd.com",
+                 "www.samsung.com")  # fmt: skip
+RESERVE_REMARK = "KERBEROS резерв"
 SETTING_KEYS = ("subJsonEnable", "subJsonAutoDetect", "subJsonUserAgentRegex",
                 "subJsonObservatory", "subJsonRules", "subJsonRoutingRules")  # fmt: skip
 
@@ -176,30 +196,172 @@ def parse_panel_url(text: str) -> Optional[dict]:
     return {"scheme": parts.scheme, "address": parts.hostname, "port": port, "basePath": base}
 
 
-def add_node(client: Any, change: dict, save: Callable[[], None], token: str) -> Optional[str]:
-    """The reserve server becomes a node of this panel; then its inbound of the main's kind
-    is the reserve. None: it is; else why not (the node stays, see the module note)."""
+def join_node(client: Any, change: dict, save: Callable[[], None], token: str,
+              pin: str = "", tries: int = 1) -> dict:  # fmt: skip
+    """The reserve server becomes a node of this panel: its view. With `pin` the panel
+    trusts the sha256 of the node's own certificate (tls_client.go, v3.7+); a refusal is
+    tried again `tries` times, for a panel that is still starting."""
+    from kerberos.panel.errors import PanelError
+
     params, details = change["params"], change["details"]
     new = params["newNode"]
     details["nodeAdded"] = {k: new[k] for k in ("name", "scheme", "address", "port")}
     save()
-    view = client.add_node({"name": new["name"], "scheme": new["scheme"],
-                            "address": new["address"], "port": new["port"],
-                            "basePath": new["basePath"], "apiToken": token, "enable": True,
-                            "tlsVerifyMode": "verify", "inboundSyncMode": "all",
-                            "inboundTags": [], "outboundTag": ""})  # fmt: skip
+    fields = {"name": new["name"], "scheme": new["scheme"], "address": new["address"],
+              "port": new["port"], "basePath": new["basePath"], "apiToken": token,
+              "enable": True, "tlsVerifyMode": "pin" if pin else "verify",
+              "inboundSyncMode": "all", "inboundTags": [], "outboundTag": ""}  # fmt: skip
+    if pin:
+        fields["pinnedCertSha256"] = pin
+    for attempt in range(tries):
+        try:
+            view = client.add_node(fields)
+            break
+        except PanelError as exc:
+            if exc.code != "bad_request" or attempt == tries - 1:
+                raise
+            client.clock.sleep(ADD_WAIT)
     details["node"] = view["id"]
     save()
+    return view
+
+
+def adopt(client: Any, change: dict, save: Callable[[], None], view: dict,
+          tries: int = ADOPT_TRIES) -> bool:  # fmt: skip
+    """The node's inbound of the main's kind, once the panel adopted it, is the reserve."""
+    params = change["params"]
     here = [i for i in client.inbounds() if i["id"] in params["mains"]]
-    for attempt in range(ADOPT_TRIES):
+    for attempt in range(tries):
         found = candidates(here, client.node_inbounds(), [view])
         if found:
             params.update(reserve=found[0]["id"], reserveTag=found[0]["tag"])
             save()
-            return None
-        if attempt < ADOPT_TRIES - 1:
+            return True
+        if attempt < tries - 1:
             client.clock.sleep(ADOPT_WAIT)
-    return "no_reserve_inbound"
+    return False
+
+
+def add_node(client: Any, change: dict, save: Callable[[], None], token: str) -> Optional[str]:
+    """The reserve server becomes a node of this panel; then its inbound of the main's kind
+    is the reserve. None: it is; else why not (the node stays, see the module note)."""
+    view = join_node(client, change, save, token)
+    return None if adopt(client, change, save, view) else "no_reserve_inbound"
+
+
+# -- a new reserve server (K39) ------------------------------------------------------
+def version_tuple(text: str) -> tuple:
+    found = re.match(r"v?(\d+)\.(\d+)(?:\.(\d+))?", str(text or "").strip())
+    return tuple(int(x or 0) for x in found.groups()) if found else ()
+
+
+def server_problem(info: dict) -> Optional[tuple]:
+    """Why KERBEROS cannot make this server the reserve as it is: (text key, values) of the
+    form, or None. 3x-ui there must be v3.9+ (the token by command) with TLS (the token
+    would go in clear); with none, the processor must be one the pinned release is for."""
+    address = info.get("address", "")
+    if info.get("present"):
+        version = str(info.get("version") or "?")
+        if not version_tuple(version) or version_tuple(version) < TOKEN_SINCE:
+            return "xui_reserve.server.old", {"address": address, "version": version}
+        if not info.get("tls") or not info.get("pin"):
+            return "xui_reserve.server.no_tls", {"address": address}
+        return None
+    if info.get("arch") not in RELEASE_SHA256:
+        return "xui_reserve.server.arch", {"arch": str(info.get("arch") or "?")}
+    return None
+
+
+def is_this_server(address: str, resolved: list[str], own: list[str]) -> bool:
+    """The reserve the person named is this very server: a loopback or unspecified address,
+    one of its own, or a name that resolves to one of those. KERBEROS would log in to
+    itself, swap the `from=` of its own key (§8.2) and make the panel a node of itself."""
+    import ipaddress
+
+    def mine(value: str) -> bool:
+        try:
+            ip = ipaddress.ip_address(value.split("%", 1)[0])
+        except ValueError:
+            return False
+        if ip.is_loopback or ip.is_unspecified:
+            return True
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        return any(ip == ipaddress.ip_address(o.split("%", 1)[0]) for o in own if valid_ip(o))
+
+    return mine(address) or any(mine(ip) for ip in resolved)
+
+
+def valid_ip(value: str) -> bool:
+    import ipaddress
+
+    try:
+        ipaddress.ip_address(value.split("%", 1)[0])
+    except ValueError:
+        return False
+    return True
+
+
+def reality_site(address: str) -> str:
+    """The foreign site of a Reality inbound KERBEROS makes on the reserve: one of a short
+    list, by the sha256 of the reserve's address, the same on every run."""
+    digest = hashlib.sha256(address.encode("utf-8")).digest()
+    return REALITY_SITES[digest[0] % len(REALITY_SITES)]
+
+
+def free_port(wanted: int, busy: list[int]) -> Optional[int]:
+    """The main's port when it is free on the reserve, else 443, else none."""
+    for port in (wanted, 443):
+        if port not in busy:
+            return port
+    return None
+
+
+def new_inbound(main: dict, node_id: int, port: int, keys: dict, site: str,
+                short_ids: list[str]) -> dict:  # fmt: skip
+    """The inbound of the main's kind for a reserve that has none: protocol, settings
+    without clients (part 2 attaches them), the main's transport and sniffing; Reality
+    with its own key pair and short ids, for a foreign site."""
+    settings = {k: v for k, v in (main.get("settings") or {}).items() if k != "clients"}
+    settings["clients"] = []
+    stream = json.loads(json.dumps(main.get("streamSettings") or {}))
+    reality = stream.get("realitySettings")
+    if isinstance(reality, dict):
+        reality.update(privateKey=keys["privateKey"], shortIds=list(short_ids),
+                       serverNames=[site])  # fmt: skip
+        # target from v2.8, dest before it: the word of the main stays (§7.6)
+        reality["dest" if "dest" in reality and "target" not in reality else "target"] = (
+            f"{site}:443"
+        )
+        inner = reality.get("settings")
+        if isinstance(inner, dict):
+            inner["publicKey"] = keys["publicKey"]
+            inner["serverName"] = ""
+    return {"remark": RESERVE_REMARK, "enable": True, "listen": "", "port": port,
+            "protocol": main.get("protocol"), "expiryTime": 0, "total": 0,
+            "settings": settings, "streamSettings": stream,
+            "sniffing": main.get("sniffing") or {}, "nodeId": node_id}  # fmt: skip
+
+
+def create_inbound(client: Any, change: dict, save: Callable[[], None], view: dict,
+                   busy: list[int]) -> Optional[str]:  # fmt: skip
+    """No inbound of the main's kind on the new node: KERBEROS makes one there through this
+    panel. None: made and it is the reserve; else why not (the node stays)."""
+    params, details = change["params"], change["details"]
+    main = next((i for i in client.inbounds() if i["id"] in params["mains"]), None)
+    if main is None:
+        return "changed_in_panel"
+    port = free_port(main["port"], busy)
+    if port is None:
+        return "port_busy"
+    keys = client.new_x25519()
+    short_ids = [secrets.token_hex(8), secrets.token_hex(8)]
+    site = reality_site(params["newServer"]["address"])
+    made = client.add_inbound(new_inbound(main, view["id"], port, keys, site, short_ids))
+    details["inboundCreated"] = made["id"]
+    params.update(reserve=made["id"], reserveTag=made["tag"])
+    save()
+    return None
 
 
 def write(client: Any, change: dict, save: Callable[[], None],
@@ -317,4 +479,14 @@ def undo(client: Any, change: dict,
     return None
 
 
-__all__ = ["FIX", "REMARK", "candidates", "matches", "norm", "summary", "undo", "write"]
+__all__ = [
+    "FIX",
+    "REMARK",
+    "candidates",
+    "matches",
+    "norm",
+    "server_problem",
+    "summary",
+    "undo",
+    "write",
+]

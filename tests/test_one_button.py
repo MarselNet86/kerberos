@@ -188,11 +188,13 @@ def test_times_read_like_the_mockup(seconds, text):
 
 def test_estimates_round_up_to_minutes():
     class Item:
-        def __init__(self, fix_id):
-            self.fix_id = fix_id
+        def __init__(self, fix_id, **params):
+            self.fix_id, self.params = fix_id, params
 
     assert start.estimate([Item("mptcp.guard")]) == t("start.under_minute")
     assert start.estimate([Item("self_steal")]) == t("start.minutes", n=3)
+    assert start.estimate([Item("xui.reserve")]) == t("start.under_minute")
+    assert start.estimate([Item("xui.reserve", reserveInstall=True)]) == t("start.minutes", n=2)
 
 
 def test_a_long_task_shows_it_runs_before_it_ends():

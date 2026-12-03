@@ -7,6 +7,7 @@ move to the KERBEROS templates instead.
 
 from __future__ import annotations
 
+import copy
 import random
 import uuid as uuidlib
 from typing import Any, Optional
@@ -313,11 +314,16 @@ class PanelFixes:
         balancer of the subscription (§7.6 «Резерв»)."""
         from kerberos.fixes import subscription, xui_reserve
 
-        params = {key: item.params.get(key) for key in ("mains", "reserve", "reserveNode",
-                                                         "reserveTag", "newNode")}  # fmt: skip
-        # The API token of a reserve to add as a node lives in memory only (K37).
+        params = {key: copy.deepcopy(item.params.get(key))
+                  for key in ("mains", "reserve", "reserveNode", "reserveTag",
+                              "newNode")}  # fmt: skip
+        server = item.params.get("newServer")
+        if server:
+            params["newServer"] = dict(server)
+        # The API token of a reserve to add as a node lives in memory only (K37); a new
+        # server's is minted there at this step (K39).
         token = self.session.data.get("secrets", {}).get("xui.reserve")
-        if params["reserve"] is None and not (params["newNode"] and token):
+        if params["reserve"] is None and not (params["newNode"] and (token or server)):
             raise Refused("need_reserve")
         change = self.change("xui.reserve", item.target, params)
         name = f"xui-reserve-{change['changeId'][:8]}"
@@ -327,11 +333,92 @@ class PanelFixes:
             return save_snapshot(self.engine.store, self.engine.run["runId"],
                                  f"{name}-{part}", value)  # fmt: skip
 
+        if server:
+            refusal = self.reserve_server(item, change)
+            if refusal:
+                raise Refused(refusal)
         refusal = xui_reserve.write(self.client, change, self.engine.save, keep,
                                     subscription.new_probe(rng), token)  # fmt: skip
         if refusal:
             raise Refused(refusal)
         return change
+
+    def reserve_server(self, item: Any, change: Change) -> Optional[str]:
+        """K39 (§7.6 «Новый сервер»): 3x-ui on the reserve server, from the pinned release when
+        it has none; the node-sync token by the panel's own command; the node with its
+        certificate pinned; its inbound of the main's kind, made there when there is none.
+        A failure before the node joined takes the installed 3x-ui away again; after it, the
+        node, 3x-ui and the inbound stay (see xui_reserve). None: the reserve is set."""
+        from kerberos.fixes import xui_reserve
+        from kerberos.nodes.transport import NodeAgentError, TransportError
+
+        params, details = change["params"], change["details"]
+        server = params["newServer"]
+        record = self.env.state.node(server["node"])
+        if record is None:
+            return "no_access"
+        target = record.target(server["address"])
+        transport = self.env.transport
+        details["install"], details["inboundCreated"] = None, None
+        self.engine.save()
+        installed: Optional[str] = None
+        try:
+            info = {**transport.agent(target, "xui-node"), "address": server["address"]}
+            if not info.get("present"):
+                if xui_reserve.server_problem(info):
+                    return "xui_arch"
+                installed = str(uuidlib.uuid4())
+                details["install"] = {"changeId": installed, "version": xui_reserve.RELEASE,
+                                      "arch": info.get("arch"), "port": None}  # fmt: skip
+                self.engine.save()
+                self.engine.note(item, "log.xui_install", address=server["address"],
+                                 version=xui_reserve.RELEASE)  # fmt: skip
+                answer = transport.agent(target, f"apply xui.install {installed}",
+                                         {"version": xui_reserve.RELEASE,
+                                          "sha256": xui_reserve.RELEASE_SHA256})  # fmt: skip
+                got = answer.get("details") or {}
+                details["install"].update(arch=got.get("arch"), port=got.get("port"))
+                self.engine.save()
+                info.update(present=True, version=got.get("version"), port=got.get("port"),
+                            basePath=got.get("basePath"), tls=True, pin=got.get("pin"))  # fmt: skip
+                self.engine.note(item, "log.xui_installed", port=got.get("port"))
+            problem = xui_reserve.server_problem(info)
+            if problem:
+                return {
+                    "xui_reserve.server.old": "xui_old",
+                    "xui_reserve.server.no_tls": "xui_no_tls",
+                }.get(problem[0], "xui_arch")
+            params["newNode"].update(port=info["port"], basePath=info["basePath"])
+            token = str(transport.agent(target, "xui-token").get("token") or "")
+            view = xui_reserve.join_node(self.client, change, self.engine.save, token,
+                                         pin=str(info["pin"]),
+                                         tries=xui_reserve.ADD_TRIES)  # fmt: skip
+            token = ""
+        except (TransportError, NodeAgentError, PanelError) as exc:
+            code = exc.kind if isinstance(exc, TransportError) else exc.code
+            if installed is not None and details.get("node") is None:
+                self.take_back(item, change, target, installed)
+            if isinstance(exc, PanelError):
+                raise
+            return code
+        self.engine.note(item, "log.xui_node_added", node=view["id"])
+        if xui_reserve.adopt(self.client, change, self.engine.save, view,
+                             tries=xui_reserve.NEW_ADOPT_TRIES):  # fmt: skip
+            return None
+        refusal = xui_reserve.create_inbound(self.client, change, self.engine.save, view,
+                                             list(info.get("listening") or []))  # fmt: skip
+        if refusal is None:
+            self.engine.note(item, "log.xui_inbound_made", tag=change["params"]["reserveTag"])
+        return refusal
+
+    def take_back(self, item: Any, change: Change, target: Any, installed: str) -> None:
+        """3x-ui that KERBEROS put on the reserve goes away when the node never joined."""
+        self.engine.note(item, "log.undo")
+        error = self.engine.rollback(target, installed, missing_ok=True)
+        change["details"]["install"]["rolledBack"] = error is None
+        if error is not None:
+            change["details"]["install"]["rollbackError"] = error
+        self.engine.save()
 
     def reserve(self, item: Any) -> Change:
         """§10.9: copies of the main and of the reserve share tags; the reserve's are hidden."""

@@ -51,6 +51,9 @@ RESTART_XRAY = "panel/api/server/restartXrayService"
 # their bulk attach v3.2+; nodes v3.0+), checked against the sources of v3.7 to v3.12.
 NODES = "panel/api/nodes/list"
 ADD_NODE = "panel/api/nodes/add"
+# K39: an inbound made on a node through this panel, and a Reality key pair it makes.
+ADD_INBOUND = "panel/api/inbounds/add"
+NEW_X25519 = "panel/api/server/getNewX25519Cert"
 CLIENTS = "panel/api/clients/list"
 BULK_ATTACH = "panel/api/clients/bulkAttach"
 BULK_DETACH = "panel/api/clients/bulkDetach"
@@ -217,6 +220,25 @@ class XuiClient:
         sends it). The panel probes it first and refuses one it cannot reach with the token;
         the token is the node's own (scope node-sync, v3.7+) and passes in this call only."""
         return xui_model.node(self.request("POST", ADD_NODE, fields))
+
+    def add_inbound(self, fields: dict) -> dict:
+        """K39: a new inbound; with `nodeId` the panel pushes it to that node. settings,
+        streamSettings and sniffing go as JSON strings, as `update` sends them; the panel
+        gives the tag itself."""
+        body = dict(fields)
+        for key in ("settings", "streamSettings", "sniffing"):
+            if not isinstance(body.get(key), str):
+                body[key] = json.dumps(body.get(key) or {}, ensure_ascii=False)
+        return xui_model.inbound(self.request("POST", ADD_INBOUND, body))
+
+    def new_x25519(self) -> dict:
+        """K39: a fresh Reality key pair from the panel: {privateKey, publicKey}."""
+        raw = self.request("GET", NEW_X25519)
+        if not isinstance(raw, dict) or not all(
+            isinstance(raw.get(key), str) and raw[key] for key in ("privateKey", "publicKey")
+        ):
+            raise PanelError("bad_response", operation=f"GET /{NEW_X25519}", detail="no keys")
+        return {"privateKey": raw["privateKey"], "publicKey": raw["publicKey"]}
 
     def clients(self) -> list[dict]:
         """K37: the shared clients (v3.1+): {email, subId, inboundIds}. Their emails are the
