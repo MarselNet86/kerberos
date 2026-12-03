@@ -339,8 +339,12 @@ TOKEN = "node-sync-token-0123456789abcdef"
 ADD = ["enter"]  # the reserve question without nodes: «Добавить резервный сервер…» first
 
 
+HAVE_PANEL = ["tab", "tab", "enter"]  # K39: the row under the server's address and SSH port
+
+
 def form(url=REMOTE, token=TOKEN):
-    return typed(url) + ["enter"] + typed(token) + ["enter"]
+    """The form of part 3, by the row «У меня уже стоит 3x-ui» of the server form (K39)."""
+    return HAVE_PANEL + typed(url) + ["enter"] + typed(token) + ["enter"]
 
 
 def with_remote(panel, inbounds=None, tokens=(TOKEN,)):
@@ -458,7 +462,8 @@ def test_a_token_the_reserve_refuses_writes_nothing():
 
 
 def test_esc_in_the_form_leaves_no_reserve_and_a_bad_address_is_said_under_the_field():
-    keys = ASKED + ADD + typed("not a url") + ["enter", "esc"] + GO + PANEL + OUT
+    keys = ASKED + ADD + HAVE_PANEL + typed("not a url") + ["enter", "esc", "esc"] + GO
+    keys += PANEL + OUT
     app, term = adding_app(keys)
     assert app.run("fix") == EXIT_OK
     assert seen(term, t("xui_reserve.address.invalid"))

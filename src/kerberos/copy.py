@@ -1175,6 +1175,52 @@ TEXT: dict[str, str] = {
     "xui_reserve.token.empty": "вставьте токен",
     "plan.xui_reserve.new": "новый резерв: {address}",
     "xui_reserve.option": "{node} · {tag} · порт {port}",
+    # K39: the reserve server by its address and root password (§7.6 «Новый сервер»)
+    "xui_reserve.server.title": "Резервный сервер станет узлом этой панели",
+    "xui_reserve.server.hint": (
+        "KERBEROS войдёт на него по SSH, поставит 3x-ui и добавит сервер узлом этой панели. "
+        "Нужен сервер на Ubuntu или Debian, куда вы входите как root."
+    ),
+    "xui_reserve.server.address": "Адрес резервного сервера",
+    "xui_reserve.server.address.hint": "IP или домен, например 203.0.113.20",
+    "xui_reserve.server.address.invalid": "нужен IP или домен сервера",
+    "xui_reserve.server.port": "Порт SSH",
+    "xui_reserve.server.have_panel": "У меня уже стоит 3x-ui: адрес панели и токен",
+    "xui_reserve.server.old": (
+        "На {address} стоит 3x-ui {version}, а KERBEROS нужна v3.9 или новее. Обновите её или "
+        "вставьте адрес панели и токен."
+    ),
+    "xui_reserve.server.no_tls": (
+        "Панель 3x-ui на {address} без TLS: токен ушёл бы открытым текстом. Включите "
+        "сертификат в её настройках или вставьте адрес панели и токен."
+    ),
+    "xui_reserve.server.arch": "Для процессора {arch} у KERBEROS нет проверенной сборки 3x-ui.",
+    "xui_reserve.server.key": "Ключ сервера {address}: {fingerprint}",
+    "xui_reserve.server.key_ok": "Ключ мой, продолжить",
+    "xui_reserve.server.unreachable": (
+        "{address} не отвечает по SSH на порту {port}: проверьте адрес и порт."
+    ),
+    "xui_reserve.server.failed": "Не вышло подключиться к {address}: {reason}",
+    "xui_reserve.server.checking": "Смотрю, что стоит на резервном сервере…",
+    "plan.xui_reserve.install": "новый резерв: {address}, KERBEROS поставит 3x-ui",
+    "fix.xui_reserve.warning.install": (
+        "KERBEROS поставит на {address} панель 3x-ui {version} и добавит сервер узлом этой "
+        "панели. Панель резерва будет открыта только этому серверу; её логин и пароль лежат "
+        "на резерве в /etc/x-ui/install-result.env. Если подходящего инбаунда там нет, "
+        "KERBEROS создаст его под чужой сайт: свой домен для резерва он пока не ставит."
+    ),
+    "log.xui_install": "ставлю 3x-ui {version} на {address}: до пары минут",
+    "log.xui_installed": "3x-ui поставлена, панель резерва на порту {port}",
+    "log.xui_node_added": "резервный сервер добавлен узлом этой панели",
+    "log.xui_inbound_made": "создал на резерве инбаунд {tag}",
+    "error.no_access": "нет доступа к резервному серверу: добавьте его снова",
+    "error.xui_present": "на резервном сервере уже стоит 3x-ui",
+    "error.xui_arch": "для процессора резервного сервера нет проверенной сборки 3x-ui",
+    "error.download_failed": "архив 3x-ui не скачался с GitHub",
+    "error.sha_mismatch": "файл не совпал с проверенным: его не поставил",
+    "error.xui_failed": "панель 3x-ui на резервном сервере не запустилась",
+    "error.xui_old": "3x-ui на резервном сервере старше v3.9",
+    "error.xui_no_tls": "панель 3x-ui на резервном сервере без TLS",
     "xui_reserve.skip": "без резерва",
     "xui_reserve.none": "Без резерва",
     "plan.domain.label": "Домен для {node}",

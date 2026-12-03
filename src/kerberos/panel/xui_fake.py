@@ -132,6 +132,9 @@ class FakeXui:
         # their API tokens and inbounds, adopted when one is added as a node.
         self.remotes: dict = {}
         self.adopt_after = 0  # reads of the inbounds before a new node's inbounds show up
+        self.node_remotes: dict = {}  # node id -> its entry of `remotes` (K39)
+        self.node_fields: dict = {}  # node id -> how it was added: scheme, port, TLS mode
+        self.key_pairs = 0  # Reality key pairs made (K39)
 
     # -- test helpers ------------------------------------------------------
     def fail(self, method: str, path: str, kind: Union[int, str], times: int = 1) -> None:
@@ -285,6 +288,14 @@ class FakeXui:
             if form or not isinstance(data, dict):
                 raise ContractError("a node is added with JSON, as the panel's page sends it")
             return self._add_node(data)
+        if method == "POST" and path == "panel/api/inbounds/add":
+            if form or not isinstance(data, dict):
+                raise ContractError("KERBEROS adds an inbound with JSON")
+            return self._add_inbound(data)
+        if method == "GET" and path == "panel/api/server/getNewX25519Cert":
+            self.key_pairs += 1
+            return self._ok({"privateKey": f"demo-private-{self.key_pairs:04d}",
+                             "publicKey": f"demo-public-{self.key_pairs:04d}"})  # fmt: skip
         if method == "GET" and path == "panel/api/clients/list" and self.release >= (3, 1):
             return self._ok([{"email": email, "subId": record["subId"],
                               "inboundIds": record["inboundIds"], "enable": True}
@@ -330,13 +341,65 @@ class FakeXui:
         remote = self.remotes.get(f"{scheme}://{address}:{port}{base}")
         if remote is None:
             return self._fail("node probe failed: connection refused")
+        if remote.get("starting", 0) > 0:  # a panel just installed is still starting
+            remote["starting"] -= 1
+            return self._fail("node probe failed: connection refused")
+        # K39: a panel with its own self-signed certificate passes only with its pin
+        # (tls_client.go: verify mode would refuse the unknown issuer).
+        pin = remote.get("pin")
+        mode = data.get("tlsVerifyMode") or "verify"
+        if mode not in ("verify", "skip", "pin", "mtls"):
+            return self._fail("invalid tlsVerifyMode")
+        if pin and mode == "verify":
+            return self._fail("node probe failed: x509: certificate signed by unknown authority")
+        if mode == "pin" and str(data.get("pinnedCertSha256") or "").lower() != (pin or ""):
+            return self._fail("node probe failed: certificate pin mismatch")
         if token not in remote["tokens"]:
             return self._fail("node probe failed: unauthorized")
         node = {"id": max([n["id"] for n in self.nodes] + [0]) + 1, "name": name,
                 "address": address, "status": "online", "enable": True}  # fmt: skip
         self.nodes.append(node)
+        self.node_remotes[node["id"]] = remote
+        self.node_fields[node["id"]] = {k: data.get(k) for k in
+                                        ("scheme", "port", "basePath", "tlsVerifyMode",
+                                         "pinnedCertSha256")}  # fmt: skip
         self._pending = [(node, copy.deepcopy(remote["inbounds"]), self.adopt_after)]
         return self._ok(copy.deepcopy(node))
+
+    def _add_inbound(self, data: dict) -> tuple[int, bytes]:
+        """As InboundController.addInbound: settings, streamSettings and sniffing are strings
+        of the model; the tag is the panel's own; with nodeId the inbound goes to that node,
+        whose runtime refuses a port it holds already."""
+        for key in ("settings", "streamSettings", "sniffing"):
+            if not isinstance(data.get(key), str):
+                raise ContractError(f"{key} of a new inbound must be a JSON string")
+        if "id" in data or data.get("tag"):
+            raise ContractError("the panel gives a new inbound its id and tag")
+        node_id = data.get("nodeId") or None
+        if node_id is not None and not any(n["id"] == node_id for n in self.nodes):
+            return self._fail("record not found")
+        port = data.get("port")
+        if not isinstance(port, int) or not 0 < port < 65536:
+            return self._fail("invalid port")
+        if any(i["port"] == port and i.get("nodeId") == node_id for i in self.inbounds):
+            return self._fail(f"Port already exists: {port}")
+        remote = self.node_remotes.get(node_id) if node_id is not None else None
+        if remote is not None and port in remote.get("busy", ()):
+            return self._fail(f"node push failed: listen tcp :{port}: address already in use")
+        item = {key: data.get(key) for key in ("remark", "enable", "listen", "port", "protocol",
+                                                "expiryTime", "total")}  # fmt: skip
+        item.update(up=0, down=0, nodeId=node_id, shareAddrStrategy="node", shareAddr="")
+        for key in ("settings", "streamSettings", "sniffing"):
+            item[key] = json.loads(data[key])
+        item["id"] = max([i["id"] for i in self.inbounds] + [0]) + 1
+        tag = f"inbound-{port}"
+        if any(i["tag"] == tag for i in self.inbounds):
+            tag = f"n{node_id}-{tag}" if node_id is not None else f"{tag}-{item['id']}"
+        item["tag"] = tag
+        self.inbounds.append(item)
+        if remote is not None:
+            remote.setdefault("inbounds", []).append(copy.deepcopy(item))
+        return self._ok(self._answer(item))
 
     def _adopt(self) -> None:
         """The traffic sync adopts the inbounds of a new node: nodeId set, the tag with

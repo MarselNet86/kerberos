@@ -52,6 +52,7 @@ from kerberos.screens.check import (
 from kerberos.ui.keys import hotkey
 from kerberos.ui.palette import SYMBOL_FAIL, SYMBOL_OK, SYMBOL_ROLLED_BACK
 from kerberos.ui.widgets import (
+    POINTER,
     Block,
     BlockList,
     BlockRow,
@@ -93,7 +94,15 @@ def warning_of(item: PlanItem, kind: str = "remnawave") -> Optional[str]:
         return t("fix.portal.warning")
     if item.fix_id == "xui.reserve":
         if item.params.get("newNode"):
-            return t("fix.xui_reserve.warning") + " " + t("fix.xui_reserve.warning.node")
+            from kerberos.fixes.xui_reserve import RELEASE
+
+            install = ""
+            if item.params.get("reserveInstall"):
+                install = " " + t("fix.xui_reserve.warning.install",
+                                  address=item.params.get("reserveNode") or "",
+                                  version=RELEASE)  # fmt: skip
+            return (t("fix.xui_reserve.warning") + install + " "
+                    + t("fix.xui_reserve.warning.node"))  # fmt: skip
         return t("fix.xui_reserve.warning")
     if item.fix_id == "xui.panel_hide":
         port = item.params.get("port")
@@ -548,12 +557,126 @@ def choose_xui_reserve(app: App, session: Session, item: PlanItem, asked: bool =
     item.params["reserve"] = chosen["id"] if chosen else None
     item.params["reserveNode"] = chosen["node"] if chosen else None
     item.params["reserveTag"] = chosen["tag"] if chosen else None
-    item.params.pop("newNode", None)
+    for key in ("newNode", "newServer", "reserveInstall"):
+        item.params.pop(key, None)
     session.data.get("secrets", {}).pop("xui.reserve", None)
     item.selected = chosen is not None
 
 
+SERVER_NAME = re.compile(r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
+
+
+def parse_server_address(text: str) -> Optional[str]:
+    """The reserve server as the person names it: an IP or a domain name."""
+    import ipaddress
+
+    value = text.strip().lower()
+    try:
+        return str(ipaddress.ip_address(value))
+    except ValueError:
+        return value if SERVER_NAME.match(value) else None
+
+
 def ask_reserve_server(app: App, session: Session, item: PlanItem, title: str) -> bool:
+    """K39: the reserve server by its address and SSH port. KERBEROS gets to it as S4 gets to
+    a node, and its agent says what 3x-ui it has; a server whose 3x-ui KERBEROS cannot use
+    keeps the form open with what to do. The row under the fields opens the form of K37 for
+    a 3x-ui the person set up themselves. False: Esc."""
+    from kerberos.fixes.xui_reserve import node_name, server_problem
+    from kerberos.screens.reserve_server import ReserveAccess, record_uuid
+
+    def address_problem(value: str) -> Optional[str]:
+        return None if parse_server_address(value) else t("xui_reserve.server.address.invalid")
+
+    def port_problem(value: str) -> Optional[str]:
+        ok = value.strip().isdigit() and 0 < int(value) < 65536
+        return None if ok else t("access.port_invalid")
+
+    fields = [TextInput(t("xui_reserve.server.address"),
+                        hint=t("xui_reserve.server.address.hint"), validate=address_problem),
+              TextInput(t("xui_reserve.server.port"), value="22",
+                        validate=port_problem)]  # fmt: skip
+    row = len(fields)  # the third stop of Tab: «У меня уже стоит 3x-ui»
+    state: dict[str, Any] = {"focus": 0, "error": None}
+
+    def body(_w: int, _h: int) -> RenderableType:
+        for i, field in enumerate(fields):
+            field.focused = i == state["focus"]
+        parts: list[RenderableType] = [Text(t("xui_reserve.server.title"), style="bold"),
+                                       Hanging(t("xui_reserve.server.hint")), Text("")]  # fmt: skip
+        for field in fields:
+            parts += [field, Text("")]
+        if state["error"]:
+            parts += [Notice("error", state["error"]), Text("")]
+        current = state["focus"] == row
+        line = Text(POINTER + " " if current else "  ", style="accent")
+        line.append(t("xui_reserve.server.have_panel"), style="accent" if current else "")
+        parts.append(line)
+        return Group(*parts)
+
+    def handle(key: str) -> Optional[str]:
+        if key == "esc":
+            return "back"
+        if key in ("tab", "down"):
+            state["focus"] = (state["focus"] + 1) % (row + 1)
+            return None
+        if key == "up":
+            state["focus"] = (state["focus"] - 1) % (row + 1)
+            return None
+        if key == "enter":
+            if state["focus"] == row:
+                return "panel"
+            if fields[state["focus"]].handle("enter") is None:
+                return None  # the field says what is wrong under it
+            if state["focus"] < row - 1:
+                state["focus"] += 1
+                return None
+            for i, field in enumerate(fields):
+                if field.handle("enter") is None:
+                    state["focus"] = i
+                    return None
+            return "submit"
+        if state["focus"] < row:
+            fields[state["focus"]].handle(key)
+            state["error"] = None
+        return None
+
+    keys = (("Tab", t("keys.field")), ("Enter", t("keys.next")), ("Esc", t("keys.back")))
+    while True:
+        choice = app.interact(title, body, keys, handle, typing=True)
+        if choice == "back":
+            return False
+        if choice == "panel":
+            if ask_reserve_panel(app, session, item, title):
+                return True
+            state["focus"] = 0  # Esc there: back to the address
+            continue
+        address = parse_server_address(fields[0].value) or ""
+        app.env.masker.register(address)
+        info, error = ReserveAccess(app, session, address, int(fields[1].value)).connect()
+        if info is None:
+            state["error"] = error
+            continue
+        problem = server_problem(info)
+        if problem is not None:
+            state["error"] = app.mask(t(problem[0], **problem[1]))
+            continue
+        present = bool(info.get("present"))
+        item.params["newServer"] = {"address": address, "sshPort": int(fields[1].value),
+                                    "node": record_uuid(address)}  # fmt: skip
+        item.params["newNode"] = {
+            "name": node_name(item.params.get("nodes") or []), "scheme": "https",
+            "address": address, "port": info.get("port") if present else None,
+            "basePath": info.get("basePath") if present else None,
+        }  # fmt: skip
+        item.params["reserveInstall"] = not present
+        item.params.update(reserve=None, reserveNode=address, reserveTag=None)
+        session.data.get("secrets", {}).pop("xui.reserve", None)
+        item.selected = True
+        return True
+
+
+def ask_reserve_panel(app: App, session: Session, item: PlanItem, title: str) -> bool:
     """K37: a reserve server that is not a node of this panel yet: the address of its 3x-ui
     as the person opens it and an API token of it. The token stays in memory (never in the
     plan or the journal) until the panel takes the node. False: Esc."""
@@ -609,6 +732,8 @@ def ask_reserve_server(app: App, session: Session, item: PlanItem, title: str) -
     app.env.masker.register(panel.get("address", ""))
     item.params["newNode"] = {**panel, "name": node_name(item.params.get("nodes") or [])}
     item.params.update(reserve=None, reserveNode=panel.get("address"), reserveTag=None)
+    item.params.pop("newServer", None)
+    item.params.pop("reserveInstall", None)
     session.data.setdefault("secrets", {})["xui.reserve"] = fields[1].value.strip()
     item.selected = True
     return True
@@ -728,7 +853,9 @@ def note_of(app: App, item: PlanItem) -> str:
         note = t("plan.portal.ok", login=login) if login else t("plan.portal.none")
     elif item.fix_id == "xui.reserve":
         node = item.params.get("reserveNode")
-        if item.params.get("newNode"):
+        if item.params.get("reserveInstall"):
+            note = t("plan.xui_reserve.install", address=node)
+        elif item.params.get("newNode"):
             note = t("plan.xui_reserve.new", address=node)
         else:
             note = (t("plan.xui_reserve.ok", node=node, tag=item.params.get("reserveTag") or "")
