@@ -191,8 +191,12 @@ def dns_state(app: App, session: Session, item: PlanItem) -> None:
     addresses = app.env.prober.resolve(domain)
     v4 = [a for a in addresses if ":" not in a]
     v6 = [a for a in addresses if ":" in a]
-    want4 = node.ipv4
+    want4 = node.ipv4 if node else None
     want6 = (node.facts or {}).get("ipv6", []) if node else []
+    if item.params.get("address") and node is None:
+        from kerberos.fixes.reserve_steal import reserve_ipv4
+
+        want4 = reserve_ipv4(app.env.prober, item.params["address"])  # K44: the reserve
     ok = bool(want4) and v4 == [want4] and (not v6 or bool(set(v6) & set(want6)))
     item.params["dns"] = "ok" if ok else "wait"
     item.params["record"] = f"A {domain} → {want4}"
@@ -404,8 +408,13 @@ def ask_domain(app: App, session: Session, item: PlanItem, asked: bool = False) 
     node = session.snapshot.node(item.node_uuid or "")
     data = session.data["input"].node_data(item.node_uuid or "")
     ipv4 = data.ipv4 if data else None
+    reserve = item.params.get("address") if node is None else None
+    if reserve:
+        from kerberos.fixes.reserve_steal import reserve_ipv4
+
+        ipv4 = reserve_ipv4(app.env.prober, reserve)  # K44: the reserve server of 3x-ui
     field = TextInput(
-        t("plan.domain.label", node=app.mask(node.name if node else "")),
+        t("plan.domain.label", node=app.mask(node.name if node else reserve or "")),
         hint=t("plan.domain.hint", ip=app.mask(ipv4)) if ipv4 else t("plan.domain.hint.no_ip"),
         validate=lambda v: None if DOMAIN_RE.match(v.strip().lower()) else t("plan.domain.invalid"),
         value=item.params.get("domain") or "",
@@ -420,7 +429,9 @@ def ask_domain(app: App, session: Session, item: PlanItem, asked: bool = False) 
     body: RenderableType = field
     title = t("plan.title")
     if asked:
-        body, title = Group(Hanging(t("start.domain.ask")), Text(""), field), t("start.title")
+        ask = (app.mask(t("xui_reserve.domain.ask", address=reserve)) if reserve
+               else t("start.domain.ask"))  # fmt: skip
+        body, title = Group(Hanging(ask), Text(""), field), t("start.title")
     value = app.interact(title, body, keys, handle, typing=True).strip().lower()
     if value:
         app.env.masker.register(value)
@@ -567,6 +578,40 @@ def choose_xui_reserve(app: App, session: Session, item: PlanItem, asked: bool =
         item.params.pop(key, None)
     session.data.get("secrets", {}).pop("xui.reserve", None)
     item.selected = chosen is not None
+    drop_reserve_domain(session)
+
+
+def drop_reserve_domain(session: Session) -> None:
+    """K44: the row of «Свой домен» of a new server goes with the server it was asked for."""
+    plan = session.data.get("plan")
+    if plan is not None:
+        plan[:] = [i for i in plan
+                   if not (i.fix_id == "self_steal" and i.params.get("forNewServer"))]  # fmt: skip
+
+
+def ask_reserve_domain(app: App, session: Session, address: str, node: str) -> None:
+    """K44: a new reserve server gets «Свой домен» as the main has: the row sits right after
+    xui.reserve, and the domain is asked at once (Esc: the reserve keeps a foreign site)."""
+    from kerberos.fixes.plan import reserve_steal_params
+
+    plan = session.data.get("plan")
+    if plan is None:
+        return
+    drop_reserve_domain(session)
+    known = next((i for i in plan if i.fix_id == "self_steal" and i.node_uuid == node), None)
+    if known is not None:
+        row = known  # the check found this reserve already (K44): its row asks the domain
+    else:
+        from kerberos.fixes.plan import PlanItem, free_site_seed, site_layouts_in_use
+
+        params = {**reserve_steal_params(address), "forNewServer": True}
+        params["siteSeed"] = free_site_seed(site_layouts_in_use(session.data["input"]),
+                                            session.data["rng"])  # fmt: skip
+        row = PlanItem("self_steal", f"node:{node}", node, params, "high", ["xui.reserve_sni"])
+        at = next((n + 1 for n, i in enumerate(plan) if i.fix_id == "xui.reserve"), len(plan))
+        plan.insert(at, row)
+    if not row.params.get("domain"):
+        ask_domain(app, session, row, asked=True)
 
 
 SERVER_NAME = re.compile(r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
@@ -701,6 +746,7 @@ def ask_reserve_server(app: App, session: Session, item: PlanItem, title: str) -
         item.params.update(reserve=None, reserveNode=address, reserveTag=None)
         session.data.get("secrets", {}).pop("xui.reserve", None)
         item.selected = True
+        ask_reserve_domain(app, session, address, record_uuid(address))
         return True
 
 
@@ -1697,10 +1743,21 @@ def save_lines(app: App, session: Session, run: dict) -> list[Text]:
         lines.append(Text(t("s9.save.ssh_panel", node=app.mask(node.name), command=command),
                           style="bold"))  # fmt: skip
     lines += panel_links(app, run)
-    renewed = [app.mask(node_name(session, c["target"], c["params"])) for c in run["changes"]
-               if c["fixId"] == "hostkeys.regenerate" and applied(c)]  # fmt: skip
-    if renewed:
-        lines.append(Text(t("s9.save.hostkeys", nodes=", ".join(renewed)), style="muted"))
+    keys = [c for c in run["changes"] if c["fixId"] == "hostkeys.regenerate" and applied(c)]
+    if keys:
+        from kerberos.state import reserve_address
+
+        renewed, commands = [], []
+        for change in keys:
+            ref = change["target"].partition(":")[2]
+            node = session.snapshot.node(ref)
+            address = node.address if node is not None else reserve_address(ref)
+            renewed.append(app.mask(node_name(session, change["target"], change["params"])))
+            if address and f"ssh-keygen -R {app.mask(address)}" not in commands:
+                commands.append(f"ssh-keygen -R {app.mask(address)}")
+        lines.append(Text(t("s9.save.hostkeys", nodes=", ".join(renewed),
+                            command="; ".join(commands) or "ssh-keygen -R <адрес>"),
+                          style="muted"))  # fmt: skip
     return lines
 
 

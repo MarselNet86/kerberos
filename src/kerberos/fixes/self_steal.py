@@ -36,7 +36,7 @@ CHECK_PAUSE = 5
 AGENT_STEPS = ("self_steal.site", "node.letsencrypt_mount")
 # The step-5 check judges these findings, and reality.foreign_sni only for the inbounds
 # this self-steal changed: another inbound of the person keeps its own SNI.
-CHECKED = ("reality.foreign_sni", "probe.no_sni")
+CHECKED = ("reality.foreign_sni", "probe.no_sni", "xui.reserve_sni")
 
 
 class StepFailed(Exception):
@@ -548,7 +548,7 @@ class SelfSteal:
         self.hosts(patched, tags)
         return profile_change
 
-    def pending(self, change: Change) -> dict:
+    def pending(self, change: Change) -> Optional[dict]:
         due = self.env.clock.now() + FINALIZE_AFTER
         return {
             "changeId": change["changeId"],
@@ -574,7 +574,9 @@ class SelfSteal:
             self.fail("internal_error")
             return False
         self.engine.event("check", self.item, "ok")
-        self.engine.run["pending"].append(self.pending(change))
+        pending = self.pending(change)
+        if pending is not None:  # K44: a reserve's new inbound has no old names to drop
+            self.engine.run["pending"].append(pending)
         self.engine.save()
         return True
 

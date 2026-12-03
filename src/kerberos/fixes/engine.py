@@ -202,6 +202,10 @@ class Engine:
             self.event("backup", item, "running")
             self.event("backup", item, "ok")
             kind = SelfStealXui if self.session.snapshot.kind == "3x-ui" else SelfSteal
+            if reserve_address(item.node_uuid or ""):
+                from kerberos.fixes.reserve_steal import ReserveSteal
+
+                kind = ReserveSteal  # K44: «Свой домен» of a reserve server of 3x-ui
             kind(self, item).run()
             return
         if reserve_address(item.node_uuid or ""):

@@ -102,6 +102,8 @@ class App:
         session = getattr(self, "session", None)
         snapshot = session.snapshot if session is not None else None
         node = snapshot.node(node_uuid) if snapshot and node_uuid else None
+        if node is None and node_uuid and node_uuid.startswith("reserve:"):
+            return node_uuid.partition(":")[2]  # a reserve server of 3x-ui (K41, K44)
         return node.name if node else (node_uuid or "")[:8]
 
     # -- frame and loop ------------------------------------------------

@@ -1,0 +1,124 @@
+"""K44: the reserve server of 3x-ui gets «Свой домен» as the main has (tech.md §7.6 «Свой
+домен резерва»): the domain is asked when the reserve is chosen, the agent puts the stub site
+and certificate there, and its Reality points at them through this panel."""
+
+from helpers import flat, seen, typed
+from test_one_button import CHOOSE, GO, LOGIN, OUT, PANEL, titled
+from test_reserve_server import NEW, change_of, reserve_node, server_app
+from test_xui_flow import ROLLBACK, last_run
+
+from kerberos.copy import t
+from kerberos.demo.xui import RESERVE_IP
+from kerberos.fixes import xui_reserve
+from kerberos.flow import EXIT_OK
+from kerberos.screens.reserve_server import record_uuid
+
+TO_DOMAIN = NEW[:-1]  # up to the question of the reserve's domain
+DOMAIN = "mp4.example.com"
+ASK = typed(DOMAIN) + ["enter"]  # the domain of the reserve, asked right after its key
+UUID = record_uuid(RESERVE_IP)
+
+
+def domain_app(keys, dns=True, **kwargs):
+    app, term = server_app(keys, **kwargs)
+    if dns:
+        app.env.prober.dns[DOMAIN] = [RESERVE_IP]
+    return app, term
+
+
+def reserve_inbound(app):
+    panel = app.env.xui_transport
+    [node] = panel.nodes
+    [item] = [i for i in panel.inbounds if i.get("nodeId") == node["id"]]
+    return item, panel.stream(item["id"])["realitySettings"]
+
+
+def steals(app):
+    return [
+        c
+        for c in last_run(app)["changes"]
+        if c["target"] == f"node:{UUID}" and c["fixId"] in ("self_steal.site", "xui.reality")
+    ]
+
+
+def test_the_reserve_is_asked_its_domain_and_gets_it():
+    app, term = domain_app(TO_DOMAIN + ASK + GO + PANEL + OUT)
+    assert app.run("fix") == EXIT_OK
+    assert seen(term, t("xui_reserve.domain.ask", address=RESERVE_IP)[:50])
+    _item, reality = reserve_inbound(app)
+    assert reality["target"] == "127.0.0.1:8445"
+    assert reality["serverNames"] == [DOMAIN], "an inbound made in this run keeps no old name"
+    assert reserve_node(app).state["site"] == DOMAIN
+    assert [c["fixId"] for c in steals(app)] == ["self_steal.site", "xui.reality"]
+    assert all(c["state"] == "applied" for c in steals(app))
+    assert change_of(app)["state"] == "applied"
+    assert not [p for p in last_run(app)["pending"] if p.get("nodeUuid") == UUID]
+    found = [f for f in last_run(app)["findingsAfter"] if f["checkId"] == "xui.reserve_sni"]
+    assert found and all(f["ok"] for f in found)
+
+
+def test_esc_keeps_the_foreign_site():
+    app, _term = domain_app(NEW + GO + PANEL + OUT)
+    assert app.run("fix") == EXIT_OK
+    _item, reality = reserve_inbound(app)
+    site = xui_reserve.reality_site(RESERVE_IP)
+    assert reality["target"] == f"{site}:443" and not steals(app)
+
+
+def test_without_dns_the_domain_waits_and_the_reserve_goes_on():
+    app, term = domain_app(TO_DOMAIN + ASK + GO + PANEL + OUT, dns=False)
+    assert app.run("fix") == EXIT_OK
+    assert not steals(app)
+    assert seen(term, f"A {DOMAIN} → {RESERVE_IP}")
+    assert change_of(app)["state"] == "applied"
+
+
+def test_rollback_takes_the_reserve_back_to_the_foreign_site():
+    app, _term = domain_app(TO_DOMAIN + ASK + GO + PANEL + OUT)
+    assert app.run("fix") == EXIT_OK
+    app.env.terminal.feed(*ROLLBACK)
+    assert app.run("rollback") == EXIT_OK
+    assert reserve_node(app).state.get("site") is None
+
+
+AGAIN = CHOOSE + LOGIN + ["enter"]  # S2, S4: the start screen asks the reserve's domain next
+
+
+def test_a_reserve_in_place_is_found_and_moved_with_its_old_names_for_a_day():
+    app, term = domain_app(NEW + GO + PANEL + OUT)
+    assert app.run("fix") == EXIT_OK
+    site = xui_reserve.reality_site(RESERVE_IP)
+    term.frames.clear()
+    app.env.terminal.feed(*(AGAIN + ["esc"] + ASK + GO + OUT))
+    assert app.run("fix") == EXIT_OK
+    _item, reality = reserve_inbound(app)
+    assert reality["target"] == "127.0.0.1:8445"
+    assert reality["serverNames"] == [DOMAIN, site]
+    [due] = [p for p in last_run(app)["pending"] if p.get("nodeUuid") == UUID]
+    assert due["domain"] == DOMAIN and due["nodeName"] == RESERVE_IP
+
+
+def test_the_check_finds_a_reserve_behind_a_foreign_site():
+    app, term = domain_app(NEW + GO + PANEL + OUT)
+    assert app.run("fix") == EXIT_OK
+    term.frames.clear()
+    app.env.terminal.feed(*(AGAIN[:-1] + ["enter", "q", "enter"]))
+    app.run("check")
+    [found] = [f for f in last_run(app)["findings"] if f["checkId"] == "xui.reserve_sni"]
+    assert not found["ok"] and found["target"] == f"node:{UUID}"
+    assert found["fixId"] == "self_steal"
+    assert seen(term, t("check.xui.reserve_sni.short").split()[0])
+
+
+def test_the_start_screen_shows_the_reserves_domain():
+    app, term = domain_app(TO_DOMAIN + ASK + ["q", "enter"])
+    app.run("fix")
+    screen = flat(titled(term, "start.title")[-1])
+    assert t("start.domain.ok", node=RESERVE_IP, domain=DOMAIN) in screen
+
+
+def test_the_detailed_plan_has_the_reserves_domain_row():
+    app, term = domain_app(TO_DOMAIN + ASK + ["esc", "q", "enter"])
+    app.run("fix")
+    screen = flat(titled(term, "plan.title")[-1])
+    assert DOMAIN in screen and RESERVE_IP in screen

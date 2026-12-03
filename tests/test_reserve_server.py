@@ -23,7 +23,8 @@ from kerberos.screens.reserve_server import record_uuid
 
 SERVER = typed(RESERVE_IP) + ["enter", "enter"]  # the address, then port 22 as it stands
 KEY_OK = ["enter"]  # «Ключ мой, продолжить»
-NEW = ASKED + ADD + SERVER + KEY_OK
+NO_DOMAIN = ["esc"]  # K44: the reserve's own domain is asked next; these tests go without
+NEW = ASKED + ADD + SERVER + KEY_OK + NO_DOMAIN
 PIN = "ab" * 32
 PRESENT = {"version": "3.11.0", "port": 2053, "basePath": "/secret/", "tls": True, "pin": PIN}
 
@@ -139,7 +140,8 @@ def test_3x_ui_already_there_is_taken_as_it_is():
     (None, "riscv64", "xui_reserve.server.arch"),
 ])  # fmt: skip
 def test_a_server_kerberos_cannot_use_says_what_to_do(present, arch, key):
-    app, term = server_app(NEW + ["esc"] + GO + PANEL + OUT, present=present, arch=arch)
+    # The form stays open with what to do: Esc leaves it, no domain is asked.
+    app, term = server_app(NEW[:-1] + ["esc"] + GO + PANEL + OUT, present=present, arch=arch)
     panel = app.env.xui_transport
     assert app.run("fix") == EXIT_OK
     shown = t(key, address=RESERVE_IP, version="3.8.2", arch=arch)

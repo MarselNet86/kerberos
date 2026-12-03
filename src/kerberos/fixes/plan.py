@@ -122,7 +122,16 @@ class PlanItem:
         return (self.target, self.fix_id)
 
 
+def reserve_steal_params(address: str) -> dict:
+    """K44: the row of «Свой домен» of a reserve server; the domain comes from the person."""
+    return {"address": address, "domain": None, "dns": "none", "siteSeed": 0,
+            "inbound": None, "port": None}  # fmt: skip
+
+
 def order_key(item: PlanItem, node_index: dict) -> tuple:
+    if item.fix_id == "self_steal" and reserve_address(item.node_uuid or ""):
+        # K44: right after xui.reserve, which may make the reserve's inbound in this run.
+        return (1, 0, PANEL_ORDER.index("xui.reserve") + 0.5, item.target)
     if item.node_uuid is not None:
         return (0, node_index.get(item.node_uuid, 999), NODE_ORDER.index(item.fix_id), "")
     return (1, 0, PANEL_ORDER.index(item.fix_id) if item.fix_id in PANEL_ORDER else 99,
@@ -179,9 +188,14 @@ def build_plan(
             continue
         if reserve_address(ref):
             # K41: a reserve server of 3x-ui; its record in nodes.json is the way in.
+            params = {"address": reserve_address(ref)}
+            if fix_id == "self_steal":
+                # K44: «Свой домен» of the reserve, for its inbound in the balancer.
+                params.update(reserve_steal_params(reserve_address(ref)),
+                              inbound=finding["evidence"].get("id"),
+                              port=finding["evidence"].get("port"))  # fmt: skip
             reserve = items.setdefault((finding["target"], fix_id), PlanItem(
-                fix_id, finding["target"], ref, {"address": reserve_address(ref)},
-                finding["risk"]))  # fmt: skip
+                fix_id, finding["target"], ref, params, finding["risk"]))  # fmt: skip
             reserve.checks.append(finding["checkId"])
             continue
         node = data.node_data(ref)
@@ -236,7 +250,9 @@ def build_plan(
         node = data.node_data(item.node_uuid or "")
         facts = node.facts if node else {}
         if item.fix_id == "self_steal":
-            item.blocked = self_steal_blocker(data, node)
+            # A reserve server (K44) has no facts here: its agent says it at the step.
+            reserve = reserve_address(item.node_uuid or "")
+            item.blocked = None if reserve else self_steal_blocker(data, node)
             item.params["siteSeed"] = free_site_seed(used_layouts, rng)
             if data.snapshot.kind != "3x-ui" and node is not None:
                 item.params.update(own_params(data, node, profile_names))

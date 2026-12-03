@@ -57,7 +57,7 @@ RU_HOSTER = {"host.ru_hoster"}
 OLD_KERBEROS = {"sub.ipcheck", "xui.sub_ipcheck"}
 # K41: a finding only on a reserve server of 3x-ui KERBEROS reached (nodes.json); the demo has
 # none, so its score stays. Covered in test_reserve_hostkeys.py.
-RESERVE_KEYS = {"xui.reserve_hostkey"}
+RESERVE_KEYS = {"xui.reserve_hostkey", "xui.reserve_sni"}  # K41, K44: reserves only
 
 
 @pytest.fixture(scope="module")

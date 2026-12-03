@@ -215,6 +215,13 @@ class DemoProber(FakeProber):
                 if item["enable"] and stream.get("security") == "reality":
                     return stream.get("realitySettings") or {}
             return {}
+        if self.xui is not None:
+            # K44: a reserve server, a node of the 3x-ui panel: its inbound in the panel.
+            ids = {n["id"] for n in self.xui.nodes if n["address"] == ip}
+            for item in self.xui.inbounds:
+                stream = self.xui.stream(item["id"])
+                if item.get("nodeId") in ids and stream.get("security") == "reality":
+                    return stream.get("realitySettings") or {}
         if self.panel is None:
             return {}
         node = next((n for n in self.panel.nodes if n["address"] == ip), None)
