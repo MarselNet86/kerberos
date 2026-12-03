@@ -81,6 +81,40 @@ def cycle(fix_id: str, params: dict, applied, restored, confirm: bool = False,
         report(f"{fix_id} restored #{round_no}", restored(now), describe(now) if describe else "")
 
 
+def installed() -> set:
+    """Packages dpkg has installed (`ii`)."""
+    out = subprocess.run(["dpkg-query", "-W", "-f=${db:Status-Abbrev} ${Package}\n"],
+                         capture_output=True, text=True, check=False).stdout  # fmt: skip
+    return {line.split()[1] for line in out.splitlines() if line.startswith("ii ")}
+
+
+def same_packages(name: str, bare: set) -> None:
+    """K43: a rollback leaves the packages as they were before the change."""
+    now = installed()
+    report(f"{name}: packages as before", now == bare,
+           f"left {sorted(now - bare)}, gone {sorted(bare - now)}")  # fmt: skip
+
+
+def handover(bare: set) -> None:
+    """K43: nftables of mptcp.guard stays while ports.drop needs it, then goes with it."""
+    server = listen(8099)
+    try:
+        first, second = str(uuid.uuid4()), str(uuid.uuid4())
+        code, _ = agent("apply", "mptcp.guard", first)
+        code2, _ = agent("apply", "ports.drop", second, payload={"ports": ["8099/tcp"]})
+        report("handover: both apply", code == 0 and code2 == 0)
+        _code, answer = agent("rollback", first)
+        kept = answer.get("details", {}).get("packagesKept", [])
+        if "nftables" not in bare:
+            report("handover: nftables kept for ports.drop",
+                   {"name": "nftables", "reason": "needed"} in kept and shutil.which("nft"),
+                   json.dumps(answer))  # fmt: skip
+        agent("rollback", second)
+        same_packages("handover", bare)
+    finally:
+        server.close()
+
+
 def ssh_answers(port: int) -> bool:
     """A new TCP connection to the port gets the banner of sshd: SSH really listens there."""
     try:
@@ -247,9 +281,13 @@ def certbot_conffile() -> None:
                              payload={"domain": STAND_DOMAIN, "siteSeed": 1})  # fmt: skip
         # certbot_failed: the install went through and the site step reached certbot.
         report(f"{name}: certbot installs", code != 0
-               and answer.get("error", {}).get("code") == "certbot_failed"
-               and dpkg_state("certbot") == "ii",
+               and answer.get("error", {}).get("code") == "certbot_failed",
                f"{dpkg_state('certbot')} {json.dumps(answer)}")  # fmt: skip
+        # K43: the failed apply takes back the certbot it installed, not the stand's nginx.
+        report(f"{name}: certbot purged again", not dpkg_state("certbot").startswith("i"),
+               dpkg_state("certbot"))  # fmt: skip
+        report(f"{name}: nginx that was there stays", dpkg_state("nginx") == "ii")
+        report(f"{name}: no site folder left", not os.path.exists("/var/www/kerberos-site"))
         report(f"{name}: the person's cli.ini stays", open(CLI_INI).read() == CLI_TEXT)
         report(f"{name}: the site went back", not any(
             STAND_DOMAIN in s["serverNames"] for s in facts()["nginx"]["sites"]))  # fmt: skip
@@ -327,16 +365,20 @@ def main() -> int:
     os.chmod(AGENT, 0o755)
     before = facts()
     print(f"{before['os']['id']} {before['os']['version']}, OpenSSH ports {before['ssh']['ports']}")
+    bare = installed()
 
     if before["mptcp"]["enabled"] or os.path.exists("/proc/sys/net/mptcp/enabled"):
         cycle("mptcp.guard", {},
               lambda f: not f["mptcp"]["enabled"] and f["mptcp"]["ipOptionsDrop"],
               lambda f: f["mptcp"]["enabled"] == before["mptcp"]["enabled"]
               and "inet kerberos_mptcp" not in f["nftTables"])  # fmt: skip
+        same_packages("mptcp.guard", bare)
+        handover(bare)
 
     cycle("fail2ban.sshd", {"sshPorts": before["ssh"]["ports"], "panelIp": PANEL},
           lambda f: f["fail2ban"]["sshdJail"],
           lambda f: f["fail2ban"]["sshdJail"] == before["fail2ban"]["sshdJail"])  # fmt: skip
+    same_packages("fail2ban.sshd", bare)
 
     server = listen(8099)
     try:
@@ -359,9 +401,12 @@ def main() -> int:
     report("watch writes one line of counts", watch.returncode == 0 and " conn=" in lines[-1],
            watch.stderr.decode()[-300:])  # fmt: skip
     agent("rollback", change)
+    same_packages("watch.install", bare)
     edge_filter()
     certbot_conffile()
+    bare = installed()  # the stand's own nginx and certbot's leftovers from above
     xui_install(before)
+    same_packages("xui.install", bare)
 
     if before["nodeApi"]["port"] and before["remnanode"].get("network") == "host":
         cycle("node_api.panel_only", {"port": before["nodeApi"]["port"], "panelIp": PANEL},
