@@ -119,6 +119,9 @@ def warning_of(item: PlanItem, kind: str = "remnawave") -> Optional[str]:
         return None  # only the domain moves: its own warning (extra_warnings)
     if item.fix_id == "xui.links_domain":
         return t("fix.xui_links.warning", domain=item.params.get("domain") or "…")
+    if item.fix_id == "xui.reality_port":  # K46
+        key = "fix.xui_port.warning.reserve" if item.params.get("made") else "fix.xui_port.warning"
+        return t(key, address=item.params.get("address") or "")
     if item.fix_id == "xui.sub_routing" and item.params.get("own"):
         return t("fix.xui_routing.warning.own")  # K33: their own profile goes
     if item.fix_id == "xui.xray_template":

@@ -419,6 +419,9 @@ class XuiClient:
         info["xray"] = self.xray_summary(xui_model.is_v3(location.version, info["csrf"]))
         inbounds = self.inbounds()
         info["reserve"] = self.reserve_summary(inbounds, (info.get("routing") or {}))
+        from kerberos.fixes.xui_port import main_summary
+
+        info["port443"] = main_summary(inbounds)  # K46: Reality of this server on 443
         return xui_model.snapshot(location.version, inbounds, address, name,
                                   info, location.panel_domain, self.online())  # fmt: skip
 

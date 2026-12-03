@@ -623,6 +623,32 @@ TEXT: dict[str, str] = {
     "check.xui.reserve_sni.manual": (
         "добавьте этот сервер резервом из KERBEROS, чтобы он мог перевести его на свой домен"
     ),
+    # K46: Reality of 3x-ui on 443
+    "check.xui.reality_port.title": "Reality на порту {port}, а 443 свободен",
+    "check.xui.reality_port.threat": (
+        "Сайт «Своего домена» браузер ищет на 443 и не находит, а TLS на высокий порт "
+        "заметнее, чем на 443"
+    ),
+    "check.xui.reality_port.how": "KERBEROS переведёт Reality на порт 443",
+    "check.xui.reality_port.manual": (
+        "добавьте этот сервер резервом из KERBEROS или переведите его Reality на порт 443 в панели"
+    ),
+    "check.xui.reality_port.short": "Reality не на 443",
+    "fix.xui.reality_port.label": "Reality на порт 443",
+    "fix.xui.reality_port.short": "Reality на порту 443",
+    "fix.xui_port.warning": (
+        "Reality {address} переедет на порт 443. Клиенты получат новый порт со следующим "
+        "обновлением подписки, до этого старые ссылки на этот сервер не работают. Если у "
+        "хостера свой фаервол, откройте в нём порт 443/tcp."
+    ),
+    "fix.xui_port.warning.reserve": (
+        "Резерв {address} переедет на порт 443: Happ получит новый порт со следующим "
+        "обновлением подписки, до этого переключаться будет только на основной сервер."
+    ),
+    "plan.blocked.ufw_active": "включён ufw: откройте в нём 443/tcp и запустите снова",
+    "log.xui.reality_port": "перевожу Reality {address} на порт 443",
+    "log.check_port": "проверка снаружи {ip}:{port} ({attempt} из {total}): {seen}",
+    "log.seen.tls": "TLS ответил",
     "check.node.no_profile.title": "У ноды нет профиля: через неё никто не подключится",
     "check.node.no_profile.threat": (
         "Профиль ноды удалили в панели: Xray на ней не запущен, пользователи её не видят"

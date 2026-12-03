@@ -189,6 +189,36 @@ def xui_reserve_sni(data: CheckInput) -> list[Finding]:
     return result
 
 
+@check("xui.reality_port", "scanning", "low", "xui.reality_port", "fix", panels=("3x-ui",))
+def xui_reality_port(data: CheckInput) -> list[Finding]:
+    """K46: Reality of this server or of a reserve is not on 443 while nothing holds 443
+    there: the site of «Свой домен» answers a browser nowhere, TLS to a high port stands
+    out. A finding only where so; a reserve without a way in (nodes.json) is manual."""
+    from kerberos.fixes.xui_port import tcp_443
+
+    info = data.snapshot.panel_info or {}
+    result = []
+    main = info.get("port443") or {}
+    node = data.nodes[0] if data.nodes else None
+    facts = node.facts if node is not None else None
+    inbound = main.get("inbound")
+    if inbound and facts is not None and not main.get("busy") and not tcp_443(
+        facts.get("listening") or []):  # fmt: skip
+        evidence = {"inbound": inbound["id"], "tag": inbound["tag"], "port": inbound["port"],
+                    "made": False}  # fmt: skip
+        result.append(finding("xui.reality_port", node_target(node.node), False, evidence))
+    reached = {s["uuid"] for s in data.server_keys}
+    for site in (info.get("reserve") or {}).get("sites") or []:
+        if site["port"] == 443 or site.get("busy443", True):
+            continue
+        uuid = f"reserve:{site['address']}"
+        evidence = {"inbound": site["id"], "tag": site["tag"], "port": site["port"],
+                    "made": bool(site.get("made"))}  # fmt: skip
+        result.append(finding("xui.reality_port", f"node:{uuid}", False, evidence,
+                              fix_id="xui.reality_port" if uuid in reached else None))  # fmt: skip
+    return result
+
+
 @check("fleet.one_zone", "hosting", "medium", None, "manual")
 def one_zone(data: CheckInput) -> list[Finding]:
     if len(data.nodes) < 3:

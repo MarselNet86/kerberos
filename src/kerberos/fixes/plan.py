@@ -52,11 +52,13 @@ PANEL_ORDER = (
     "xui.sub_json",
     # K37: the reserve turns the JSON subscription on for Happ: after the rules of it.
     "xui.reserve",
+    # K46: after «Свой домен» of a reserve (xui.reserve + 0.5), which checks on the old port.
+    "xui.reality_port",
     "panel.portal",
     "xui.panel_hide",
 )
 # Fixes of a node that live in the panel: no agent access is needed for them.
-PANEL_NODE_FIXES = {"xhttp.padding"}
+PANEL_NODE_FIXES = {"xhttp.padding", "xui.reality_port"}
 # Fixes that wait for input in S7: a domain with matching DNS, a confirmed list of nets,
 # the login of the portal (§10.10).
 NEEDS_INPUT = {"self_steal", "cdn.edge_only", "panel.portal", "xui.reserve"}
@@ -93,6 +95,7 @@ IMPLEMENTED = {
     "xui.sub_json",
     "xui.xray_template",
     "xui.reserve",
+    "xui.reality_port",
 }
 # Low risk, yet marked by default: the 3x-ui panel on an IP (K31) and the owner's config of
 # the server (K35), which the owner wants in place at once.
@@ -307,6 +310,7 @@ def build_plan(
 
     xui_subscription.plan(items, data)  # K33: the person's own profile, the ping type
     reserve_plan(items, data)  # K37: the reserve of 3x-ui waits for its choice
+    port_plan(items, findings, data)  # K46: Reality on 443
     node_index = {n.node.uuid: i for i, n in enumerate(data.nodes)}
     return sorted(items.values(), key=lambda i: order_key(i, node_index))
 
@@ -322,6 +326,28 @@ def reserve_plan(items: dict, data: CheckInput) -> None:
                    "candidates": list(info.get("candidates") or []), "reserve": None,
                    "nodes": list(info.get("nodes") or [])}  # fmt: skip
     item.selected = False
+
+
+def port_plan(items: dict, findings: list[Finding], data: CheckInput) -> None:
+    """K46: a row a server. An inbound KERBEROS made for a reserve moves by default: only
+    the balancer of KERBEROS uses it. The person's own moves when they mark it: links of
+    their clients change port. With ufw on this server the port would stay shut to the
+    clients, and from here nobody can tell."""
+    for item in items.values():
+        if item.fix_id != "xui.reality_port":
+            continue
+        found = [f for f in findings if f["checkId"] == "xui.reality_port"
+                 and f["target"] == item.target and not f["ok"]]  # fmt: skip
+        ref = item.target.partition(":")[2]
+        node = data.nodes[0] if data.nodes else None
+        address = reserve_address(ref) or (node.node.address if node else "")
+        made = bool(found) and all(f["evidence"].get("made") for f in found)
+        item.params.update(address=address, oldPorts=[f["evidence"]["port"] for f in found],
+                           made=made)  # fmt: skip
+        facts = (node.facts or {}) if node is not None and not reserve_address(ref) else {}
+        if (facts.get("firewall") or {}).get("ufw") == "active":
+            item.blocked = "ufw_active"
+        item.selected = item.blocked is None and item.params["made"]
 
 
 def panel_item(items: dict, finding: Finding, data: CheckInput) -> None:

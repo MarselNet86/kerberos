@@ -39,6 +39,7 @@ FIX_AREA = {
     "ports.drop": "scanners",
     "panel.portal": "scanners",
     "xui.panel_hide": "scanners",
+    "xui.reality_port": "scanners",  # K46: Reality on 443
     "cdn.edge_only": "cdn",
     "xhttp.padding": "cdn",
     "xhttp.uplink_get": "cdn",
