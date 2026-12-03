@@ -484,7 +484,7 @@ def step_final(app: App, session: Session) -> Any:
         return None
 
     keys = (("↑↓ PgDn", t("keys.scroll")), ("s", t("keys.full_report")),
-            ("Enter", t("keys.menu")), ("?", t("keys.help")))  # fmt: skip
+            ("Enter", app.end_key()), ("?", t("keys.help")))  # fmt: skip
     app.screen_help = t("help.final")
     try:
         app.interact(title, body, keys, handle)

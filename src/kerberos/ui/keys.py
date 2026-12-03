@@ -2,7 +2,7 @@
 
 Rich does not read keys (tech.md §3), so KERBEROS decodes them itself.
 Key names: "up", "down", "left", "right", "home", "end", "pgup", "pgdn",
-"delete", "enter", "esc", "space", "backspace", "tab", "ctrl-c", "ctrl-d",
+"delete", "enter", "esc", "space", "backspace", "tab", "ctrl-c", "ctrl-d", "ctrl-u",
 or the typed character itself (Cyrillic included).
 """
 
@@ -35,6 +35,7 @@ _CONTROL_KEYS = {
     "\x08": "backspace",
     "\x03": "ctrl-c",
     "\x04": "ctrl-d",
+    "\x15": "ctrl-u",
 }
 
 # Hotkeys work with the Russian layout too: the key under the Latin letter
