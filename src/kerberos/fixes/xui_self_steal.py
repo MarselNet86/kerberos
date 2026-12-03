@@ -28,13 +28,14 @@ def is_reality(item: dict) -> bool:
     return item["protocol"] == "vless" and stream.get("security") == "reality"
 
 
-def with_domain(stream: dict, domain: str) -> dict:
-    """Reality of one inbound pointed at the stub site, the domain first in serverNames."""
+def with_domain(stream: dict, domain: str, target: str = STUB) -> dict:
+    """Reality of one inbound pointed at the stub site, the domain first in serverNames.
+    `target`: on a reserve of 3x-ui the site's public address (K45)."""
     stream = copy.deepcopy(stream)
     reality = stream.setdefault("realitySettings", {})
     # Panels before v2.8 write `dest`, newer ones `target`: keep the inbound's own word.
     key = "dest" if "dest" in reality and "target" not in reality else "target"
-    reality[key] = STUB
+    reality[key] = target
     names = [n for n in reality.get("serverNames") or [] if isinstance(n, str) and n]
     reality["serverNames"] = [domain] + [n for n in names if n != domain]
     return stream
@@ -61,14 +62,16 @@ class SelfStealXui(SelfSteal):
         self.point(change, targets)
         return change
 
-    def point(self, change: Any, targets: list[dict], keep_old: bool = True) -> None:
+    def point(self, change: Any, targets: list[dict], keep_old: bool = True,
+              target: str = STUB) -> None:  # fmt: skip
         """Reality of these inbounds onto the stub site and the domain; `keep_old`: the old
         names stay until `kerberos finalize` (an inbound made in this run has no clients
         with old links, K44)."""
         self.changed = {i["tag"] for i in targets}
         run_id = self.engine.run["runId"]
         before = {str(i["id"]): i["streamSettings"] for i in targets}
-        written = {str(i["id"]): with_domain(i["streamSettings"], self.domain) for i in targets}
+        written = {str(i["id"]): with_domain(i["streamSettings"], self.domain, target)
+                   for i in targets}  # fmt: skip
         if not keep_old:
             for stream in written.values():
                 stream["realitySettings"]["serverNames"] = [self.domain]

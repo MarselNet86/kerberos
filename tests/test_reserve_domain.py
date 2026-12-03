@@ -11,12 +11,15 @@ from kerberos.copy import t
 from kerberos.demo.xui import RESERVE_IP
 from kerberos.fixes import xui_reserve
 from kerberos.flow import EXIT_OK
+from kerberos.nodes import fake_reserve
+from kerberos.panel.xui_fake import reaches_host
 from kerberos.screens.reserve_server import record_uuid
 
 TO_DOMAIN = NEW[:-1]  # up to the question of the reserve's domain
 DOMAIN = "mp4.example.com"
 ASK = typed(DOMAIN) + ["enter"]  # the domain of the reserve, asked right after its key
 UUID = record_uuid(RESERVE_IP)
+STUB = f"{RESERVE_IP}:8445"  # K45: the site on the reserve's own IPv4, closed outside by nft
 
 
 def domain_app(keys, dns=True, **kwargs):
@@ -45,9 +48,12 @@ def test_the_reserve_is_asked_its_domain_and_gets_it():
     app, term = domain_app(TO_DOMAIN + ASK + GO + PANEL + OUT)
     assert app.run("fix") == EXIT_OK
     assert seen(term, t("xui_reserve.domain.ask", address=RESERVE_IP)[:50])
-    _item, reality = reserve_inbound(app)
-    assert reality["target"] == "127.0.0.1:8445"
+    item, reality = reserve_inbound(app)
+    assert reality["target"] == STUB, "the node refuses a pushed target on loopback (K45)"
     assert reality["serverNames"] == [DOMAIN], "an inbound made in this run keeps no old name"
+    panel = app.env.xui_transport
+    assert panel.node_stream(item["id"])["realitySettings"]["target"] == STUB
+    assert not panel.refused
     assert reserve_node(app).state["site"] == DOMAIN
     assert [c["fixId"] for c in steals(app)] == ["self_steal.site", "xui.reality"]
     assert all(c["state"] == "applied" for c in steals(app))
@@ -92,7 +98,7 @@ def test_a_reserve_in_place_is_found_and_moved_with_its_old_names_for_a_day():
     app.env.terminal.feed(*(AGAIN + ["esc"] + ASK + GO + OUT))
     assert app.run("fix") == EXIT_OK
     _item, reality = reserve_inbound(app)
-    assert reality["target"] == "127.0.0.1:8445"
+    assert reality["target"] == STUB
     assert reality["serverNames"] == [DOMAIN, site]
     [due] = [p for p in last_run(app)["pending"] if p.get("nodeUuid") == UUID]
     assert due["domain"] == DOMAIN and due["nodeName"] == RESERVE_IP
@@ -122,3 +128,29 @@ def test_the_detailed_plan_has_the_reserves_domain_row():
     app.run("fix")
     screen = flat(titled(term, "plan.title")[-1])
     assert DOMAIN in screen and RESERVE_IP in screen
+
+
+def test_an_agent_that_puts_the_site_on_loopback_changes_nothing_on_the_reserve(monkeypatch):
+    site = fake_reserve.apply_site
+
+    def old_agent(node, params, change_id):  # an agent before 0.15: no `listen`, loopback
+        details, undo = site(node, params, change_id)
+        details.pop("listen", None)
+        return details, undo
+
+    monkeypatch.setattr(fake_reserve, "apply_site", old_agent)
+    app, _term = domain_app(TO_DOMAIN + ASK + GO + PANEL + OUT)
+    app.run("fix")
+    [site_change] = steals(app)  # the panel is not touched
+    assert site_change["state"] == "rolled_back" and site_change["error"] == "check_failed"
+    assert reserve_node(app).state.get("site") is None
+    _item, settings = reserve_inbound(app)
+    assert settings["target"] == f"{xui_reserve.reality_site(RESERVE_IP)}:443"
+
+
+def test_the_fake_node_refuses_a_target_that_reaches_itself_as_3x_ui_does():
+    inside = ["127.0.0.1:8445", "[::1]:8445", "10.0.0.5:443", "192.168.1.2:443", "0.0.0.0:443"]
+    for target in inside + ["/run/site.sock", "@site", "localhost:443", "stub:8445"]:
+        assert reaches_host(target), target
+    for target in (STUB, "www.example.com:443", "[2001:db8::1]:8445"):
+        assert not reaches_host(target), target

@@ -165,3 +165,44 @@ def test_letsencrypt_mount_twice_changes_nothing(node, recorder):
 def test_letsencrypt_mount_needs_the_compose_file(node):
     _c, code, answer = apply(node, "node.letsencrypt_mount", {})
     assert code == 1 and answer["error"]["code"] == "bad_params"
+
+
+# -- K45: the stub site of a 3x-ui reserve on its own public IPv4 ----------------
+RESERVE_ADDR = json.dumps([{"ifname": "eth0", "addr_info": [
+    {"family": "inet", "local": "203.0.113.60", "scope": "global", "prefixlen": 24}]}])  # fmt: skip
+
+
+def test_a_reserve_site_listens_on_its_public_address_closed_by_nft(node, recorder):
+    recorder.on(["ip", "-j", "addr", "show"], agent.Result(0, RESERVE_ADDR))
+    params = {"domain": DOMAIN, "siteSeed": 2, "listen": "public"}
+    change, code, answer = apply(node, "self_steal.site", params)
+    assert code == 0, answer
+    assert answer["details"]["listen"] == "203.0.113.60:8445"
+    conf = read(node, agent.SITE_CONF)
+    assert "listen 203.0.113.60:8445 ssl http2;" in conf and "127.0.0.1:8445" not in conf
+    rules = read(node, "/etc/kerberos/stub.nft")
+    assert 'iifname "lo" tcp dport 8445 accept' in rules
+    assert "tcp dport 8445 counter drop" in rules
+    assert rules.index('iifname "lo"') < rules.index("counter drop")
+    assert ["systemctl", "restart", "kerberos-stub.service"] in recorder.calls
+    # the guard is in place before nginx listens on the public address
+    guard = recorder.calls.index(["systemctl", "restart", "kerberos-stub.service"])
+    assert guard < recorder.calls.index(["nginx", "-t"])
+    code, answer = call(node, ["rollback", change])
+    assert answer["state"] == "rolled_back"
+    assert read(node, "/etc/kerberos/stub.nft") is None and read(node, agent.SITE_CONF) is None
+    assert ["systemctl", "disable", "--now", "kerberos-stub.service"] in recorder.calls
+
+
+def test_a_plain_node_keeps_the_site_on_loopback(node, recorder):
+    _change, code, answer = apply(node, "self_steal.site", {"domain": DOMAIN, "listen": "local"})
+    assert code == 0 and answer["details"]["listen"] == "127.0.0.1:8445"
+    assert read(node, "/etc/kerberos/stub.nft") is None
+
+
+@pytest.mark.parametrize("listen, addresses", [("anywhere", RESERVE_ADDR), ("public", "[]")])
+def test_a_wrong_listen_or_no_public_address_is_refused(node, recorder, listen, addresses):
+    recorder.on(["ip", "-j", "addr", "show"], agent.Result(0, addresses))
+    _c, code, answer = apply(node, "self_steal.site", {"domain": DOMAIN, "listen": listen})
+    assert code == 1 and answer["error"]["code"] == "bad_params"
+    assert read(node, agent.SITE_CONF) is None

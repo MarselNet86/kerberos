@@ -41,7 +41,7 @@ import time
 from typing import Any, Callable, Optional
 
 PROTOCOL = 1
-AGENT_VERSION = "0.14.0"
+AGENT_VERSION = "0.15.0"
 AGENT_PATH = "/usr/local/sbin/kerberos-agent"
 STATE_DIR = "/var/lib/kerberos"
 
@@ -1463,7 +1463,7 @@ DPKG_INFO = "/var/lib/dpkg/info"
 # changes recorded by agents before 0.14, which did not record their packages.
 FIX_PACKAGES = {
     "fail2ban.sshd": ("fail2ban", "python3-systemd"),
-    "self_steal.site": ("nginx", "certbot"),
+    "self_steal.site": ("nginx", "certbot", "nftables"),  # nftables: the stub guard of K45
     "cdn.edge_only": ("nginx",),
     "watch.install": ("cron", "logrotate"),
     "mptcp.guard": ("nftables",),
@@ -2359,6 +2359,9 @@ def fix_ssh_port(system: System, params: dict) -> Plan:
 
 # -- self-steal on the node (§10.4 step 1, §10.9) ------------------------------
 SITE_CONF = "/etc/nginx/sites-enabled/kerberos-site"
+STUB_PORT = 8445
+STUB_LISTEN = f"127.0.0.1:{STUB_PORT}"
+STUB_GUARD = "inet kerberos_stub"  # K45: the stub site on a public address, closed outside
 ACME_ROOT = "/var/www/kerberos-acme"
 SITE_ROOT = "/var/www/kerberos-site"
 RENEW_HOOK = "/etc/letsencrypt/renewal-hooks/deploy/kerberos-nginx-reload"
@@ -3382,9 +3385,11 @@ def site_html(seed: int, domain: str) -> str:
     return f'<!doctype html>\n<html lang="en"><head>{head}</head><body>{body}</body></html>\n'
 
 
-def nginx_site(domain: str, with_tls: bool, names: tuple = ()) -> str:
+def nginx_site(domain: str, with_tls: bool, names: tuple = (),
+               listen: str = "127.0.0.1:8445") -> str:  # fmt: skip
     """`names`: of certificates renewed through KERBEROS's webroot (§10.4, K16); the CA asks
-    for them on :80 too, so this block answers them with the webroot and the redirect."""
+    for them on :80 too, so this block answers them with the webroot and the redirect.
+    `listen`: the server's own public IPv4 on a 3x-ui reserve (K45), loopback elsewhere."""
     acme = (
         "server {\n"
         "    listen 80;\n"
@@ -3398,7 +3403,7 @@ def nginx_site(domain: str, with_tls: bool, names: tuple = ()) -> str:
         return acme
     return acme + (
         "server {\n"
-        "    listen 127.0.0.1:8445 ssl http2;\n"
+        f"    listen {listen} ssl http2;\n"
         f"    server_name {domain};\n"
         f"    ssl_certificate /etc/letsencrypt/live/{domain}/fullchain.pem;\n"
         f"    ssl_certificate_key /etc/letsencrypt/live/{domain}/privkey.pem;\n"
@@ -3829,6 +3834,20 @@ def fix_site(system: System, params: dict) -> Plan:
     served = tuple(f"[{n}]" if ":" in n else n for n in names)
     had_nginx = system.exists("/usr/sbin/nginx")
     plan = Plan("self_steal.site")
+    listen = STUB_LISTEN
+    if params.get("listen", "local") == "public":
+        # K45: a node of 3x-ui refuses a pushed REALITY target on loopback; the site listens
+        # on the server's own public IPv4, and nft lets only the server itself reach it.
+        v4, _v6 = parse_ip_addr(system.run(["ip", "-j", "addr", "show"]).stdout)
+        if not v4:
+            raise AgentError("bad_params", "no public IPv4 for the site")
+        listen = f"{v4[0]}:{STUB_PORT}"
+        nft_service(plan, "stub", STUB_GUARD, [
+            f'iifname "lo" tcp dport {STUB_PORT} accept',
+            f"tcp dport {STUB_PORT} counter drop",
+        ], "the stub site of self-steal only for this server", system)  # fmt: skip
+    elif params.get("listen", "local") != "local":
+        raise AgentError("bad_params", "listen")
     if needs_package(system, "nginx", "/usr/sbin/nginx"):
         plan.packages.append("nginx")
     if needs_package(system, "certbot", "/usr/bin/certbot"):
@@ -3843,7 +3862,7 @@ def fix_site(system: System, params: dict) -> Plan:
                    "--register-unsafely-without-email", "--agree-tos", "--non-interactive",
                    "--keep-until-expiring"], "certbot_failed", timeout=300)  # fmt: skip
     plan.step_write(f"{SITE_ROOT}/index.html", page)
-    plan.step_write(SITE_CONF, nginx_site(domain, with_tls=True, names=served))
+    plan.step_write(SITE_CONF, nginx_site(domain, with_tls=True, names=served, listen=listen))
     # Renewal reloads nginx only: Xray rereads certificates itself every hour.
     plan.step_write(RENEW_HOOK, "#!/bin/sh\nsystemctl reload nginx\n", 0o755)
     plan.step_run(["nginx", "-t"], "nginx_test_failed")
@@ -3860,6 +3879,7 @@ def fix_site(system: System, params: dict) -> Plan:
         plan.created.append(PROBE)  # an interrupted apply takes the probe away too
     spec = site_spec(seed)
     plan.details = {"domain": domain, "template": template_hash(page), "siteSeed": seed,
+                    "listen": listen,
                     "site": {"title": spec["title"], "kind": spec["kind"],
                              "background": spec["theme"]["background"],
                              "accent": spec["theme"]["accent"]},
