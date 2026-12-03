@@ -426,6 +426,8 @@ class TextInput:
                 self.pos -= 1
         elif key == "delete":
             self.value = self.value[: self.pos] + self.value[self.pos + 1 :]
+        elif key == "ctrl-u":  # as in the shell: everything before the cursor goes
+            self.value, self.pos = self.value[self.pos :], 0
         elif key == "left":
             self.pos = max(0, self.pos - 1)
         elif key == "right":
