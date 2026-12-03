@@ -15,6 +15,7 @@ from __future__ import annotations
 import copy
 from typing import Any
 
+from kerberos.checks import reality_port
 from kerberos.fixes import xui_links
 from kerberos.fixes.panel_changes import digest, save_snapshot
 from kerberos.fixes.self_steal import FINALIZE_AFTER, SelfSteal, StepFailed
@@ -82,7 +83,8 @@ class SelfStealXui(SelfSteal):
         ip = node_data.ipv4 if node_data else None
         if not ip:
             raise StepFailed("check_failed")
-        self.reach_site(data, ip)
+        # K38: the port of this server's Reality, which need not be 443.
+        self.reach_site(data, ip, reality_port(self.session.snapshot, self.node))
         self.read_facts(node_data)
         try:
             data.snapshot = self.client.snapshot(self.session.location, self.node.address,

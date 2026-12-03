@@ -191,6 +191,21 @@ def reality_inbounds(snapshot: PanelSnapshot, node: Node) -> list[dict]:
     ]  # fmt: skip
 
 
+LOOPBACK_LISTEN = ("127.0.0.1", "::1", "localhost")
+
+
+def reality_port(snapshot: PanelSnapshot, node: Node) -> int:
+    """The port where TLS without SNI meets Reality from outside: 443 on Remnawave (§10.9).
+    A 3x-ui Reality inbound listens wherever the person put it (K38): 443 when one does,
+    else the lowest public one; on 443 alone nothing would answer the check."""
+    if snapshot.kind != "3x-ui":
+        return 443
+    ports = sorted({int(i["port"]) for i in reality_inbounds(snapshot, node)
+                    if isinstance(i.get("port"), int) and i.get("port")
+                    and str(i.get("listen") or "").strip("[]") not in LOOPBACK_LISTEN})  # fmt: skip
+    return 443 if not ports or 443 in ports else ports[0]
+
+
 def hysteria_inbounds(snapshot: PanelSnapshot, node: Node) -> list[dict]:
     return [
         i for i in inbound_configs(snapshot, node) if i.get("protocol") in ("hysteria", "hysteria2")

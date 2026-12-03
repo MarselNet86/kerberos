@@ -14,7 +14,14 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 from urllib.parse import urlsplit
 
-from kerberos.checks import CheckInput, NodeData, hysteria_inbounds, is_ip, reality_inbounds
+from kerberos.checks import (
+    CheckInput,
+    NodeData,
+    hysteria_inbounds,
+    is_ip,
+    reality_inbounds,
+    reality_port,
+)
 from kerberos.checks.rules import cdn_xhttp_hosts, tls_listen_ports, xhttp_path
 from kerberos.nodes import schema
 from kerberos.nodes.transport import NodeAgentError, Target, TransportError
@@ -147,11 +154,13 @@ class Collector:
             return
         self.progress.set(uuid, "outside", "running")
         if reality_inbounds(self.snapshot, item.node):
-            tls = prober.tls_names(item.ipv4, 443, None)
+            port = reality_port(self.snapshot, item.node)
+            tls = prober.tls_names(item.ipv4, port, None)
             data.tls[item.ipv4] = tls
             for name in tls.names:
                 if self.resolve_into(data, name) and data.resolves_to(name, data.node_ips(item)):
-                    data.pages[(item.ipv4, 443, name, "/")] = prober.http(item.ipv4, 443, name, "/")
+                    data.pages[(item.ipv4, port, name, "/")] = prober.http(item.ipv4, port,
+                                                                           name, "/")  # fmt: skip
                     break
         if item.facts:
             for inbound, host in cdn_xhttp_hosts(data, item):
