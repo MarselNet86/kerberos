@@ -300,7 +300,7 @@ def step_report(app: App, session: Session) -> Any:
     keys: list[tuple[str, str]] = [(t("keys.space"), t("keys.details")),
                                    ("s", t("keys.full_report"))]  # fmt: skip
     if checking:
-        keys += [("f", t("keys.fix")), ("Enter", t("keys.menu"))]
+        keys += [("f", t("keys.fix")), ("Enter", app.end_key())]
     else:
         keys += [("Enter", t("keys.next")), ("Esc", t("keys.back"))]
     keys.append(("?", t("keys.help")))

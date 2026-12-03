@@ -83,6 +83,12 @@ class App:
     def __init__(self, env: Env) -> None:
         self.env = env
         self.busy = False
+        self.in_menu = False  # started from S1: Enter on the last screen goes back there
+
+    def end_key(self) -> str:
+        """What Enter does on the last screen of a flow: back to S1, or out of KERBEROS
+        when it was started with a command (`kerberos fix`)."""
+        return t("keys.menu") if self.in_menu else t("keys.quit")
 
     @property
     def term(self) -> Terminal:
@@ -297,7 +303,7 @@ class App:
 
     def finalize_flow(self, run_id: Optional[str] = None) -> int:
         """`kerberos finalize`: old server names leave the profiles that are due."""
-        from kerberos.fixes.finalize import due_items, finalize_items
+        from kerberos.fixes.finalize import due_items, finalize_items, next_due
         from kerberos.fixes.journal import RunStore
         from kerberos.flow import EXIT_PANEL
         from kerberos.screens.fix import agree
@@ -307,7 +313,12 @@ class App:
         store = RunStore(self.env.state, self.env.clock)
         pairs = due_items(store, self.env.clock.now(), run_id)
         if not pairs:
-            self.notice("info", t("fin.none"), t("fin.title"))
+            later = next_due(store, self.env.clock.now(), run_id)
+            if later is None:
+                self.notice("info", t("fin.none"), t("fin.title"))
+            else:
+                when = t("run.when", date=later.strftime("%d.%m.%Y"), time=later.strftime("%H:%M"))
+                self.notice("info", t("fin.later", when=when), t("fin.title"))
             return EXIT_OK
         kind = pairs[0][0]["panel"].get("kind", "remnawave")
         opened = open_panel(self, kind=kind)
@@ -360,6 +371,7 @@ class App:
             ("reports", t("mode.reports"), ""),
         ]
         code = EXIT_OK
+        self.in_menu = True
         try:
             while True:
                 due = self.due_finalization()
