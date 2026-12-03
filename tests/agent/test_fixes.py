@@ -103,12 +103,14 @@ def test_rollback_restores_bytes_and_modes(node):
     assert stat.S_IMODE(os.stat(path).st_mode) == 0o640
 
 
-def test_fail2ban_installs_packages_and_removes_on_rollback(node, recorder):
+def test_fail2ban_installs_packages_and_stops_it_on_rollback(node, recorder):
     change, code, _answer = apply(node, "fail2ban.sshd", {"sshPorts": [22]})
     assert code == 0
     assert [*APT_INSTALL, "fail2ban", "python3-systemd"] in recorder.calls
     call(node, ["rollback", change])
-    assert ["apt-get", "remove", "-y", "-q", "fail2ban"] in recorder.calls
+    assert ["systemctl", "disable", "--now", "fail2ban"] in recorder.calls
+    # The package goes with the rollback's purge (test_package_rollback.py), not remove.
+    assert ["apt-get", "remove", "-y", "-q", "fail2ban"] not in recorder.calls
 
 
 def test_apt_failure(node, recorder):
