@@ -55,6 +55,8 @@ class Engine:
         self.failed = 0  # plan items that failed; what they changed went back
         self.rollback_failed = 0  # changes that failed and could not be rolled back
         self.on_event = on_event or (lambda *args: None)
+        # K38: what is going on inside a change, for the log under the tasks of S8.
+        self.on_note: Callable[[PlanItem, str, dict], None] = lambda *_args: None
         self.ask_diff: Callable[[str], bool] = lambda _diff: True
         # An automatic undo meets a panel object edited after KERBEROS wrote it: overwrite?
         # By default no: the change stays as it is and `kerberos rollback` asks later.
@@ -122,7 +124,15 @@ class Engine:
         return Target(node.uuid, node.name, node.address, 22)
 
     def event(self, step: str, item: PlanItem, state: str, note: str = "") -> None:
+        self.store.log(self.run, f"{item.fix_id} {item.target}: {step} {state} {note}".rstrip())
         self.on_event(step, item, state, note)
+
+    def note(self, item: PlanItem, key: str, **values: Any) -> None:
+        """K38: a line of the log under the tasks of S8 (the key of its text in copy.py and
+        its values), the same in kerberos.log. Values never carry secrets."""
+        shown = " ".join(f"{name}={value}" for name, value in values.items())
+        self.store.log(self.run, f"{item.fix_id} {item.target}: {key} {shown}".rstrip())
+        self.on_note(item, key, values)
 
     def admin_public_key(self) -> str:
         """The administrator key on the panel server, created on first use (§8.5)."""

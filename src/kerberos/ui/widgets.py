@@ -573,6 +573,34 @@ class ProgressBoard:
         return Group(*parts)
 
 
+class LogTail:
+    """The last lines of a log in a frame (K38: what KERBEROS does now, under S8's tasks).
+
+    As many of the newest lines as the height leaves. A long line wraps under its text
+    (`indent`: the width of the time in front): its end says what a check saw, so it is
+    never cut off. Nothing until there is a line.
+    """
+
+    def __init__(self, lines: Sequence[Text], title: str, indent: int = 0) -> None:
+        self.lines = lines
+        self.title = title
+        self.indent = indent
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        room = (options.height if options.height is not None else 12) - 2
+        width = options.max_width - 4  # the frame and its padding
+        if room < 1 or width < 10 or not self.lines:
+            return
+        shown: list[Text] = []
+        for line in reversed(list(self.lines)):
+            wrapped = hang(console, line, width, self.indent)
+            if shown and len(shown) + len(wrapped) > room:
+                break
+            shown[:0] = wrapped
+        yield Panel(Group(*shown[-room:]), title=Text(f" {self.title} ", style="muted"),
+                    title_align="left", box=box.ROUNDED, border_style="muted")  # fmt: skip
+
+
 class ScoreBadge:
     """Large score with the colour of §12.2 and a word, so it reads without colour.
 
