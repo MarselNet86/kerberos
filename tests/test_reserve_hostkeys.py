@@ -66,7 +66,7 @@ def test_the_reserve_gets_new_keys_pinned_and_confirmed():
     assert any(t("log.hostkeys_done", address=RESERVE_IP, fingerprint=new.fingerprint) in flat(f)
                for f in titled(term, "s8.title"))  # fmt: skip
     end = flat(titled(term, "done.title")[-1])
-    assert t("s9.save.hostkeys", nodes=RESERVE_IP) in end
+    assert t("s9.save.hostkeys", nodes=RESERVE_IP, command=f"ssh-keygen -R {RESERVE_IP}") in end
 
 
 def test_a_different_key_is_left_as_it_is():
@@ -122,7 +122,7 @@ def test_a_reserve_kerberos_reached_before_gets_new_keys_too():
     app, term = same_key_app(NEW + ["q", "enter"])
     app.run("fix")
     term.frames.clear()
-    app.env.terminal.feed(*(ASKED + ADD + SERVER + ["q", "enter"]))
+    app.env.terminal.feed(*(ASKED + ADD + SERVER + ["esc", "q", "enter"]))
     app.run("fix")
     assert not seen(term, t("xui_reserve.server.key_ok")), "the key was pinned before"
     [item] = [i for i in app.session.data["plan"] if i.fix_id == "xui.reserve"]
@@ -142,11 +142,13 @@ def reserve_in_place(keys):
     return app, term
 
 
-AGAIN = CHOOSE + LOGIN + ["enter", "esc"]  # S2, S4; the start screen asks only the domain
+# S2, S4; the start screen asks the domain, then the reserve's own (K44): both skipped
+AGAIN = CHOOSE + LOGIN + ["enter", "esc", "esc"]
+CHECK = CHOOSE + LOGIN + ["enter"]  # «Проверка» asks no domain
 
 
 def test_the_check_finds_a_reserve_with_this_servers_key():
-    app, term = reserve_in_place(AGAIN[:-1] + ["q", "enter"])
+    app, term = reserve_in_place(CHECK + ["q", "enter"])
     app.run("check")
     [found] = [f for f in last_run(app)["findings"] if f["checkId"] == "xui.reserve_hostkey"]
     assert not found["ok"] and found["target"] == f"node:{record_uuid(RESERVE_IP)}"
@@ -163,7 +165,9 @@ def test_fix_gives_the_reserve_in_place_new_keys():
     assert reserve_node(app).host_key.blob != old.blob
     assert app.env.state.pinned(RESERVE_IP, 22) == reserve_node(app).host_key.blob
     assert key_change(app)["state"] == "confirmed"
-    assert t("s9.save.hostkeys", nodes=RESERVE_IP) in flat(titled(term, "done.title")[-1])
+    assert t("s9.save.hostkeys", nodes=RESERVE_IP, command=f"ssh-keygen -R {RESERVE_IP}") in flat(
+        titled(term, "done.title")[-1]
+    )
     found = [f for f in last_run(app)["findingsAfter"] if f["checkId"] == "xui.reserve_hostkey"]
     assert found and all(f["ok"] for f in found)
 

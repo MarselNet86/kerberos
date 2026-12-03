@@ -172,6 +172,23 @@ def xui_reserve_hostkey(data: CheckInput) -> list[Finding]:
     return result
 
 
+@check("xui.reserve_sni", "sni", "high", "self_steal", "fix", panels=("3x-ui",))
+def xui_reserve_sni(data: CheckInput) -> list[Finding]:
+    """K44: the Reality of a reserve server of 3x-ui hides behind a foreign site, as the main
+    did before «Свой домен»: the IP of a hoster with the SNI of a big site gives it away.
+    KERBEROS moves it to the reserve's own domain where it has a way in (nodes.json)."""
+    reserve = (data.snapshot.panel_info or {}).get("reserve") or {}
+    reached = {s["uuid"] for s in data.server_keys}
+    result = []
+    for site in reserve.get("sites") or []:
+        uuid = f"reserve:{site['address']}"
+        evidence = {"inbound": site["tag"], "id": site["id"], "port": site["port"],
+                    "target": site["target"], "names": site["names"]}  # fmt: skip
+        result.append(finding("xui.reserve_sni", f"node:{uuid}", site["own"], evidence,
+                              fix_id="self_steal" if uuid in reached else None))  # fmt: skip
+    return result
+
+
 @check("fleet.one_zone", "hosting", "medium", None, "manual")
 def one_zone(data: CheckInput) -> list[Finding]:
     if len(data.nodes) < 3:

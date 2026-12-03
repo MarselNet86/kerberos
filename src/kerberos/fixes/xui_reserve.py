@@ -124,7 +124,35 @@ def summary(inbounds: list[dict], node_inbounds: list[dict], nodes: list[dict],
         "done": has_reserve(
             balancers, [i["id"] for i in main], [i["id"] for i in node_inbounds]
         ),  # fmt: skip
+        "sites": reserve_sites(main, node_inbounds, nodes, balancers),
     }
+
+
+def reserve_sites(main: list[dict], node_inbounds: list[dict], nodes: list[dict],
+                  balancers: Optional[list[dict]]) -> list[dict]:  # fmt: skip
+    """K44: the Reality of every reserve that stands in for the main (an inbound of another
+    node in an enabled balancer with a main inbound): where it points and its names."""
+    from kerberos.fixes.xui_self_steal import STUB
+
+    main_ids = {i["id"] for i in main}
+    joined: set = set()
+    for row in balancers or []:
+        if row["enabled"] and set(row["inboundIds"]) & main_ids:
+            joined |= set(row["inboundIds"]) - main_ids
+    names = {n["id"]: n for n in nodes}
+    found = []
+    for item in node_inbounds:
+        node = names.get((item.get("raw") or {}).get("nodeId"))
+        stream = item.get("streamSettings") or {}
+        if item["id"] not in joined or node is None or stream.get("security") != "reality":
+            continue
+        reality = stream.get("realitySettings") or {}
+        target = str(reality.get("target") or reality.get("dest") or "")
+        found.append({"id": item["id"], "tag": item["tag"], "port": item["port"],
+                      "address": node["address"], "target": target,
+                      "names": [n for n in reality.get("serverNames") or [] if n],
+                      "own": target == STUB})  # fmt: skip
+    return found
 
 
 # -- the settings of the JSON subscription -----------------------------------------

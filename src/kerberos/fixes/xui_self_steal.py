@@ -58,10 +58,20 @@ class SelfStealXui(SelfSteal):
             self.current = None  # nothing was written
             self.engine.finish(change, "failed", "no_reality")
             raise StepFailed("no_reality")
+        self.point(change, targets)
+        return change
+
+    def point(self, change: Any, targets: list[dict], keep_old: bool = True) -> None:
+        """Reality of these inbounds onto the stub site and the domain; `keep_old`: the old
+        names stay until `kerberos finalize` (an inbound made in this run has no clients
+        with old links, K44)."""
         self.changed = {i["tag"] for i in targets}
         run_id = self.engine.run["runId"]
         before = {str(i["id"]): i["streamSettings"] for i in targets}
         written = {str(i["id"]): with_domain(i["streamSettings"], self.domain) for i in targets}
+        if not keep_old:
+            for stream in written.values():
+                stream["realitySettings"]["serverNames"] = [self.domain]
         # Both snapshots hold the Reality private key: 0600 files, never run.json.
         name = f"xui-reality-{change['changeId'][:8]}"
         change["before"] = save_snapshot(self.engine.store, run_id, name, before)
@@ -76,7 +86,6 @@ class SelfStealXui(SelfSteal):
         for ident, stream in written.items():
             self.panel_call(lambda i=int(ident), s=stream: self.client.update_inbound(i, s))
         self.applied(change)
-        return change
 
     def verify(self, data: Any, node_data: Any) -> None:
         """§10.4 step 5 without the panel's node list: 3x-ui has none, the node is here."""

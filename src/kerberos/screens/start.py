@@ -171,11 +171,16 @@ def ask_missing_domains(app: App, session: Session, items: list[PlanItem]) -> No
     node and the rest without one, and `d` asks again later."""
     from kerberos.screens import fix
 
-    for item in items:
-        if item.fix_id != "self_steal" or item.blocked or item.params.get("domain"):
-            continue
+    missing = [i for i in items if i.fix_id == "self_steal" and not i.blocked
+               and not i.params.get("domain")]  # fmt: skip
+    for item in missing:
+        if item.params.get("address"):
+            continue  # a reserve server of 3x-ui is asked on its own, below (K44)
         if not fix.ask_domain(app, session, item, asked=True):
-            return
+            break
+    for item in missing:
+        if item.params.get("address"):
+            fix.ask_domain(app, session, item, asked=True)
 
 
 def reserve_row(items: list[PlanItem]) -> Optional[PlanItem]:

@@ -211,5 +211,6 @@ def attach_xui(env) -> None:
     reserve = reserve_server("reserve-1", RESERVE_IP, env.xui_transport.remotes,
                              panel_ip=XUI_IP)  # fmt: skip
     env.transport.nodes[reserve.address] = reserve
+    prober.by_address[reserve.address] = reserve  # K44: its own site, once it has one
     prober.dns[XUI_DOMAIN] = [XUI_IP]
     prober.pings[XUI_IP] = True

@@ -232,6 +232,13 @@ TEXT: dict[str, str] = {
         "выглядеть как обычный сайт. Нет домена — Esc, этот пункт пропущу."
     ),
     "start.domain.skip": "без своего домена",
+    # K44: the reserve server of 3x-ui gets its own domain too
+    "xui_reserve.domain.ask": (
+        "Свой домен для резервного сервера {address}: KERBEROS выпустит на нём сертификат на "
+        "ваш домен, поднимет свой сайт и переведёт Reality резерва на этот домен. Снаружи "
+        "резерв будет выглядеть как обычный сайт. Нет домена — Esc: резерв останется под "
+        "чужим сайтом."
+    ),
     "start.domain.blocked": "Свой домен для {node} недоступен: {why}",
     "start.warnings": "⚠ Важно знать: {n} · пробел — показать",
     "start.nothing": "Без вашего ввода исправлять нечего: что сделать вам — в отчёте.",
@@ -607,6 +614,14 @@ TEXT: dict[str, str] = {
     "check.reality.foreign_sni.title": "Reality маскируется под чужой сайт",
     "check.reality.foreign_sni.threat": (
         "Чужое имя на IP хостинга заметно: такие ноды блокируют за минуты"
+    ),
+    "check.xui.reserve_sni.title": "Reality резервного сервера маскируется под чужой сайт",
+    "check.xui.reserve_sni.threat": (
+        "Чужое имя на IP хостинга заметно: резерв заблокируют раньше, чем он понадобится"
+    ),
+    "check.xui.reserve_sni.how": "KERBEROS переведёт резерв на свой домен с сайтом",
+    "check.xui.reserve_sni.manual": (
+        "добавьте этот сервер резервом из KERBEROS, чтобы он мог перевести его на свой домен"
     ),
     "check.node.no_profile.title": "У ноды нет профиля: через неё никто не подключится",
     "check.node.no_profile.threat": (
@@ -1229,7 +1244,7 @@ TEXT: dict[str, str] = {
         "KERBEROS поставит на {address} панель 3x-ui {version} и добавит сервер узлом этой "
         "панели. Панель резерва будет открыта только этому серверу; её логин и пароль лежат "
         "на резерве в /etc/x-ui/install-result.env. Если подходящего инбаунда там нет, "
-        "KERBEROS создаст его под чужой сайт: свой домен для резерва он пока не ставит."
+        "KERBEROS создаст его; без своего домена резерва он встанет под чужой сайт."
     ),
     "log.xui_install": "ставлю 3x-ui {version} на {address}: до пары минут",
     "log.xui_installed": "3x-ui поставлена, панель резерва на порту {port}",
@@ -1563,6 +1578,7 @@ TEXT: dict[str, str] = {
     "fix.reserve.short": "резервная пара",
     "check.fleet.shared_hostkey.short": "один ключ сервера на нодах",
     "check.reality.foreign_sni.short": "Reality прикрыт чужим сайтом",
+    "check.xui.reserve_sni.short": "резерв прикрыт чужим сайтом",
     "check.probe.no_sni.short": "чужой сертификат по IP",
     "check.node.no_profile.short": "нет профиля",
     "check.hy2.foreign_masquerade.short": "Hysteria2 прикрыт чужим сайтом",
@@ -1650,7 +1666,7 @@ TEXT: dict[str, str] = {
     "s9.save.ssh": "{node}: {command}",
     "s9.save.kerberos_ssh": "или с сервера панели: kerberos ssh <нода>",
     "s9.save.hostkeys": (
-        "Ключи сервера сменились на {nodes}: перед входом выполните ssh-keygen -R <адрес>"
+        "Ключи сервера сменились на {nodes}: перед входом со своего компьютера выполните {command}"
     ),
     "s9.block.failed": "✗ Не применилось",
     "s9.block.done": "✓ Что сделал KERBEROS",
