@@ -158,9 +158,12 @@ class FakeProber:
     # answers change while KERBEROS works on it (the portal of §10.10)
     responder: Optional[object] = None
     calls: list = field(default_factory=list)
+    closed: set = field(default_factory=set)  # (ip, port) a firewall shuts from outside
 
     def tls_names(self, ip: str, port: int = 443, sni: Optional[str] = None) -> TlsResult:
         self.calls.append(("tls", ip, port, sni))
+        if (ip, port) in self.closed:
+            return TlsResult(False, [], "refused")
         return self.tls.get((ip, sni), self.tls.get(ip, TlsResult(False, [], "refused")))
 
     def http(

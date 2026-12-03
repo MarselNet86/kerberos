@@ -58,6 +58,9 @@ OLD_KERBEROS = {"sub.ipcheck", "xui.sub_ipcheck"}
 # K41: a finding only on a reserve server of 3x-ui KERBEROS reached (nodes.json); the demo has
 # none, so its score stays. Covered in test_reserve_hostkeys.py.
 RESERVE_KEYS = {"xui.reserve_hostkey", "xui.reserve_sni"}  # K41, K44: reserves only
+# K46: a finding only where Reality of 3x-ui is off 443 and 443 is free; the demo's is on 443,
+# so its score stays. Covered in test_reality_443.py.
+PORT_443 = {"xui.reality_port"}
 
 
 @pytest.fixture(scope="module")
@@ -71,7 +74,8 @@ def results(data, check_id):
 
 def test_registry_is_section_10_2():
     run_checks(demo_input()[1])  # registers the rules
-    others = XUI_ONLY | RENEWALS | PROFILELESS | RU_HOSTER | OLD_KERBEROS | RESERVE_KEYS
+    others = (XUI_ONLY | RENEWALS | PROFILELESS | RU_HOSTER | OLD_KERBEROS | RESERVE_KEYS
+              | PORT_443)  # fmt: skip
     assert {item.check_id for item in REGISTRY} == SECTION_10_2 | others
 
 

@@ -139,6 +139,7 @@ class FakeXui:
         # loopback or a private address unless it runs that one already (inbound_push_guard).
         self.node_applied: dict = {}
         self.refused: list = []
+        self.port_moves: list = []  # K46: (inbound, old port, new port)
 
     # -- test helpers ------------------------------------------------------
     def fail(self, method: str, path: str, kind: Union[int, str], times: int = 1) -> None:
@@ -705,8 +706,22 @@ class FakeXui:
         current = next((i for i in self.inbounds if i["id"] == ident), None)
         if current is None:
             return self._fail("Inbound not found")
-        if data.get("id") != ident or data.get("port") != current["port"]:
+        if data.get("id") != ident:
             raise ContractError("an update must send the inbound it read")
+        port = data.get("port")
+        if port != current["port"]:
+            # K46: a new port, checked as v3.12 checkPortConflict does: any other inbound of
+            # the same node holds it, switched on or off; a node cannot bind a busy one.
+            if not isinstance(port, int) or not 0 < port < 65536:
+                return self._fail("invalid port")
+            node_id = current.get("nodeId") or None
+            if any(i["port"] == port and (i.get("nodeId") or None) == node_id
+                   and i["id"] != ident for i in self.inbounds):  # fmt: skip
+                return self._fail(f"Port already exists: {port}")
+            remote = self.node_remotes.get(node_id) if node_id is not None else None
+            if remote is not None and port in remote.get("busy", ()):
+                return self._fail(f"node push failed: listen tcp :{port}: address already in use")
+            self.port_moves.append((ident, current["port"], port))
         for key in ("settings", "streamSettings", "sniffing"):
             value = data.get(key)
             if not isinstance(value, str):

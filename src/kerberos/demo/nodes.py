@@ -249,6 +249,8 @@ class DemoProber(FakeProber):
 
     def tls_names(self, ip: str, port: int = 443, sni=None) -> TlsResult:
         self.calls.append(("tls", ip, port, sni))
+        if (ip, port) in self.closed:
+            return TlsResult(False, [], "refused")
         if self.node_at(ip) is not None and port == 443:
             site = self._own_site(ip)
             return (
