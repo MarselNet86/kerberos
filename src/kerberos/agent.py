@@ -41,7 +41,7 @@ import time
 from typing import Any, Callable, Optional
 
 PROTOCOL = 1
-AGENT_VERSION = "0.13.0"
+AGENT_VERSION = "0.14.0"
 AGENT_PATH = "/usr/local/sbin/kerberos-agent"
 STATE_DIR = "/var/lib/kerberos"
 
@@ -1305,7 +1305,9 @@ def put_back(system: System, change_id: str, entries: list) -> None:
     for entry in entries:
         path = entry["path"]
         if entry["existed"]:
-            data = system.read_bytes(f"{change_dir(change_id)}/{entry['backup']}")
+            # `change`: a copy kept in another change's folder (packages handed over, K43).
+            folder = change_dir(entry.get("change") or change_id)
+            data = system.read_bytes(f"{folder}/{entry['backup']}")
             if data is None or sha256_bytes(data) != entry["sha256"]:
                 raise AgentError("backup_damaged", path)
             system.write_bytes(path, data, entry["mode"] if entry["mode"] is not None else 0o644)
@@ -1368,6 +1370,8 @@ def restore(system: System, record: dict) -> list:
     for argv in record.get("undoAfter", []):
         if not run_step(system, argv).ok:
             problems.append(" ".join(argv))
+    problems += remove_packages(system, record)
+    remove_empty_dirs(system, record.get("dirs") or [])
     return problems
 
 
@@ -1390,15 +1394,26 @@ APT_KEEP_CONFIG = ["-o", "Dpkg::Options::=--force-confdef",
 UNFINISHED = ("unpacked", "half-configured", "triggers-awaited", "triggers-pending")
 
 
-def unfinished_packages(status: str) -> list:
-    """Packages of /var/lib/dpkg/status that dpkg unpacked but did not configure."""
-    names = []
+def dpkg_states(status: str) -> list:
+    """(package, state) of every stanza of /var/lib/dpkg/status."""
+    pairs = []
     for stanza in re.split(r"\n\s*\n", status):
         fields = dict(re.findall(r"^([A-Za-z-]+):[ \t]*(.*)$", stanza, re.M))
         words = fields.get("Status", "").split()
-        if fields.get("Package") and len(words) == 3 and words[2] in UNFINISHED:
-            names.append(fields["Package"])
-    return names
+        if fields.get("Package") and len(words) == 3:
+            pairs.append((fields["Package"], words[2]))
+    return pairs
+
+
+def unfinished_packages(status: str) -> list:
+    """Packages of /var/lib/dpkg/status that dpkg unpacked but did not configure."""
+    return [name for name, state in dpkg_states(status) if state in UNFINISHED]
+
+
+def installed_packages(system: System) -> set:
+    """Installed and configured; a package with its config files only (`rc`) is not."""
+    return {name for name, state in dpkg_states(system.read(DPKG_STATUS) or "")
+            if state == "installed"}  # fmt: skip
 
 
 def needs_package(system: System, package: str, binary: str) -> bool:
@@ -1439,6 +1454,151 @@ def install_packages(system: System, packages: list) -> None:
     system.run(["apt-get", "update", "-q"], timeout=left())
     if not system.run(argv, timeout=left()).ok:
         raise AgentError("apt_failed", " ".join(packages))
+
+
+# -- packages a change installed go with its rollback (§9.3, K43) -------------------
+DPKG_INFO = "/var/lib/dpkg/info"
+# What each fix needs on the node, whoever installed it. A package another change in
+# force needs stays when a change that installed it goes back; the map also covers
+# changes recorded by agents before 0.14, which did not record their packages.
+FIX_PACKAGES = {
+    "fail2ban.sshd": ("fail2ban", "python3-systemd"),
+    "self_steal.site": ("nginx", "certbot"),
+    "cdn.edge_only": ("nginx",),
+    "watch.install": ("cron", "logrotate"),
+    "mptcp.guard": ("nftables",),
+    "node_api.panel_only": ("nftables",),
+    "ssh.panel_only": ("nftables",),
+    "ports.drop": ("nftables",),
+    "xui.install": ("openssl", "nftables"),
+}
+# A change may still be in place: its packages stay.
+HOLDING = ("applying", "applied", "confirmed", "pending_confirm", "rollback_pending")
+
+
+def persons_conffiles(system: System, packages: list) -> list:
+    """Config files of `packages` the person had before the install: dpkg kept them
+    (--force-confold) and put the packaged version next to them as .dpkg-dist. A purge
+    would delete them with the package."""
+    paths = []
+    info = system.path(DPKG_INFO)
+    try:
+        names = sorted(os.listdir(info))
+    except OSError:
+        names = []
+    for package in packages:
+        lists = [n for n in names if n in (f"{package}.conffiles",)
+                 or (n.startswith(f"{package}:") and n.endswith(".conffiles"))]  # fmt: skip
+        for name in lists:
+            for line in (system.read(f"{DPKG_INFO}/{name}") or "").splitlines():
+                words = line.split()
+                path = words[0] if words else ""
+                if (path.startswith("/") and path not in paths and system.exists(path)
+                        and system.exists(path + ".dpkg-dist")):  # fmt: skip
+                    paths.append(path)
+    return paths
+
+
+def holders(system: System, change_id: str) -> list:
+    """Other changes of KERBEROS on this node that are still in place, earliest first."""
+    found = [o for o in other_records(system, change_id) if o.get("state") in HOLDING]
+    return sorted(found, key=lambda o: (o.get("order", 0), str(o.get("at", ""))))
+
+
+def hand_over(system: System, record: dict, kept: list, holding: list) -> None:
+    """Packages kept for another change become that change's: they go with its rollback.
+    The earliest such change goes back last."""
+    names = {item["name"] for item in kept if item["reason"] == "needed"}
+    heir = next((o for o in holding
+                 if names & set(FIX_PACKAGES.get(o.get("fixId", ""), ()))), None)  # fmt: skip
+    if heir is None:
+        return
+    wanted = [item["name"] for item in kept]
+    heir["packages"] = sorted(set(heir.get("packages") or []) | set(wanted))
+    entries = heir.setdefault("conffiles", [])
+    for entry in record.get("conffiles") or []:
+        if entry["path"] not in {e["path"] for e in entries}:
+            entries.append({**entry, "change": entry.get("change") or record["changeId"]})
+    save_record(system, heir)
+
+
+def purge_plan(system: System, packages: list) -> Optional[set]:
+    """What `apt-get purge` of `packages` would take away; None: apt cannot say."""
+    result = system.run(["apt-get", "-s", "purge", *packages])
+    if not result.ok:
+        return None
+    return {name.split(":")[0] for name in re.findall(r"^(?:Purg|Remv) (\S+)", result.stdout, re.M)}
+
+
+def purgeable(system: System, packages: list) -> tuple:
+    """(to purge, to keep): a purge must not take a package that is not on the list
+    (the person installed something on top of ours, or another change needs it)."""
+    names = list(packages)
+    kept: list = []
+    while names:
+        gone = purge_plan(system, names)
+        if gone is None:
+            return [], kept + names
+        if gone <= set(names):
+            return names, kept
+        dropped = []
+        for name in names:
+            alone = purge_plan(system, [name])
+            if alone is None or not alone <= set(names):
+                dropped.append(name)
+        if not dropped:  # only the whole set drags something along: keep it all
+            return [], kept + names
+        names = [n for n in names if n not in dropped]
+        kept += dropped
+    return [], kept
+
+
+def remove_packages(system: System, record: dict) -> list:
+    """Purge what this change installed, and only that; returns the commands that failed.
+    No autoremove: it would take the person's own leftovers too."""
+    ours = record.get("packages") or []
+    if not ours:
+        return []
+    present = installed_packages(system)
+    holding = holders(system, record["changeId"])
+    held = {p for o in holding for p in FIX_PACKAGES.get(o.get("fixId", ""), ())}
+    candidates = [p for p in ours if p in present and p not in held]
+    kept = [{"name": p, "reason": "needed"} for p in ours if p in present and p in held]
+    purge, dragged = purgeable(system, candidates) if candidates else ([], [])
+    kept += [{"name": p, "reason": "depends"} for p in dragged]
+    problems = []
+    if purge:
+        argv = ["apt-get", "purge", "-y", "-q", *purge]
+        if not system.run(argv, timeout=APT_TIMEOUT).ok:
+            problems.append(" ".join(argv))
+    # The purge took the person's own config files with the package: they come back.
+    put_back(system, record["changeId"], record.get("conffiles") or [])
+    record.setdefault("details", {})
+    record["details"]["packagesRemoved"] = purge if not problems else []
+    record["details"]["packagesKept"] = kept
+    if kept:
+        hand_over(system, record, kept, holding)
+    return problems
+
+
+def missing_dirs(system: System, paths: list) -> list:
+    """Folders the change's files need that are not there yet, deepest first."""
+    dirs: list = []
+    for path in paths:
+        folder = os.path.dirname(path)
+        while folder not in ("", "/") and not system.exists(folder):
+            if folder not in dirs:
+                dirs.append(folder)
+            folder = os.path.dirname(folder)
+    return sorted(dirs, key=lambda d: d.count("/"), reverse=True)
+
+
+def remove_empty_dirs(system: System, dirs: list) -> None:
+    for folder in dirs:
+        try:
+            os.rmdir(system.path(folder))
+        except OSError:
+            pass  # gone already, or something of the person is in it
 
 
 def pending_change(system: System) -> Optional[str]:
@@ -1508,8 +1668,24 @@ def cmd_apply(system: System, args: list, data: dict) -> dict:
                 raise AgentError("change_conflict", f"change {waiting} waits for confirmation")
             cmd_undo(system, [waiting], None)  # what its timer would have done
     plan = builder(system, data)
-    install_packages(system, plan.packages)
+    paths = list(plan.files) + plan.created + plan.keep + list(plan.confirm_files)
+    dirs = missing_dirs(system, list(dict.fromkeys(paths)))
+    before = installed_packages(system) if plan.packages else set()
+    try:
+        install_packages(system, plan.packages)
+    except AgentError:
+        # Half an install is still ours: it goes, as the rollback would take it.
+        left = sorted(installed_packages(system) - before)
+        if left and purgeable(system, left)[0] == left:
+            system.run(["apt-get", "purge", "-y", "-q", *left], timeout=APT_TIMEOUT)
+        raise
     record = backup(system, change_id, plan)
+    record["dirs"] = dirs
+    if plan.packages:
+        record["packages"] = sorted(installed_packages(system) - before)
+        record["conffiles"] = save_files(
+            system, change_id, persons_conffiles(system, record["packages"]), "conffiles"
+        )
     save_record(system, record)
     try:
         write_files(system, plan.files)
@@ -1783,7 +1959,7 @@ def service_back(unit: str, enabled: bool, active: bool, start: str = "restart")
 
 def nft_service(plan: Plan, name: str, table: str, rules: list, about: str,
                 system: Optional[System] = None) -> None:  # fmt: skip
-    # Debian cloud images come without nft; the package stays after a rollback.
+    # Debian cloud images come without nft; a rollback purges it again (K43).
     missing = system is not None and needs_package(system, "nftables", "/usr/sbin/nft")
     if missing and "nftables" not in plan.packages:
         plan.packages.append("nftables")
@@ -1906,8 +2082,8 @@ def fix_fail2ban(system: System, params: dict) -> Plan:
         # A fail2ban the person stopped stays stopped after the rollback.
         plan.undo_after += service_back("fail2ban", *service_state(system, "fail2ban"))
     else:
-        plan.undo_after += [["systemctl", "disable", "--now", "fail2ban"],
-                            ["apt-get", "remove", "-y", "-q", "fail2ban"]]  # fmt: skip
+        # The package goes with the rollback, like every package a change installed.
+        plan.undo_after.append(["systemctl", "disable", "--now", "fail2ban"])
     return plan
 
 

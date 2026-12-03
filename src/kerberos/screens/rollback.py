@@ -24,6 +24,7 @@ from kerberos.fixes.panel_changes import PANEL_FIXES, undo
 from kerberos.flow import EXIT_INTERRUPTED, EXIT_OK, EXIT_PANEL, EXIT_ROLLBACK_FAILED
 from kerberos.nodes.transport import NodeAgentError, Target, TransportError
 from kerberos.report.areas import label_key
+from kerberos.report.markdown import kept_packages
 from kerberos.report.view import change_target
 from kerberos.screens.check import write_report
 from kerberos.screens.fix import agree, error_text
@@ -157,12 +158,16 @@ def nodes_of(change: dict) -> set:
 def agent_rollback(app: App, target: Target, change: dict) -> tuple:
     """(error, back): back when the node's files are as before the change."""
     try:
-        app.env.transport.agent(target, f"rollback {change['changeId']}")
+        answer = app.env.transport.agent(target, f"rollback {change['changeId']}")
     except TransportError as exc:
         return exc.kind, False
     except NodeAgentError as exc:
         # command_failed: the files are back, an undo command failed: a look by hand.
         return exc.code, exc.code == "command_failed"
+    kept = ((answer or {}).get("details") or {}).get("packagesKept")
+    if kept:
+        # Packages the change installed that stay (§9.3, K43): the summary and report say so.
+        change["details"] = {**(change.get("details") or {}), "packagesKept": kept}
     return None, True
 
 
@@ -379,6 +384,9 @@ def rollback_one(app: App, store: RunStore, run: dict) -> int:
         settle_token(app, client)
     path = record_rollback(app, store, run, chosen)
     lines = [t("rb.done", ok=len(chosen) - len(failed), total=len(chosen))]
+    kept = kept_packages(chosen)
+    if kept:
+        lines.append(t("rb.packages_kept", list=kept))
     for change in failed:
         lines.append(f"✗ {label(app, run, change)}: {failure_text(change)}")
     if failed:
@@ -485,6 +493,9 @@ def rollback_all(app: App, store: RunStore, runs: list) -> int:
         parts = {"when": run_when(run), "mode": t(f"report.mode.{run['mode']}")}
         lines.append(t("rb.all.done", ok=len(chosen) - len(failed), total=len(chosen), **parts))
         lines += [f"  ✗ {label(app, run, c)}: {failure_text(c)}" for c in failed]
+        kept = kept_packages(chosen)
+        if kept:
+            lines.append("  " + t("rb.packages_kept", list=kept))
         any_failed = any_failed or bool(failed)
     for client in clients.values():
         if client is not None:

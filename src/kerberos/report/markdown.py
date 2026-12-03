@@ -11,6 +11,15 @@ from kerberos.report.areas import label_key
 from kerberos.report.view import action, change_target, details, fill, problems, target_label
 
 
+def kept_packages(changes: list) -> str:
+    """Packages rollbacks left installed, with why: «nginx: нужен …»."""
+    seen: dict = {}
+    for change in changes:
+        for item in (change.get("details") or {}).get("packagesKept") or []:
+            seen.setdefault(item["name"], item["reason"])
+    return "; ".join(t(f"packages.kept.{reason}", name=name) for name, reason in seen.items())
+
+
 def render(run: Run, mask: Optional[Callable[[str], str]] = None) -> str:
     masking = mask is not None  # the secret path of a panel link goes too (§10.10)
     mask = mask or (lambda value: value)
@@ -85,6 +94,8 @@ def render(run: Run, mask: Optional[Callable[[str], str]] = None) -> str:
             elif change.get("error"):
                 reason = TEXT.get(f"error.{change['error']}", change["error"])
                 lines.append(t("report.change_error", reason=reason))
+            if change["state"] == "rolled_back" and change["details"].get("packagesKept"):
+                lines.append("  - " + t("rb.packages_kept", list=kept_packages([change])))
             site = change["details"].get("site")
             if (change["fixId"] == "self_steal.site" and change["state"] == "applied" and site
                     and not stuck):  # fmt: skip
