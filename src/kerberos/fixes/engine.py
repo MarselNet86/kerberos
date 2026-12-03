@@ -62,6 +62,7 @@ class Engine:
         self.failed = 0  # plan items that failed; what they changed went back
         self.rollback_failed = 0  # changes that failed and could not be rolled back
         self.on_event = on_event or (lambda *args: None)
+        self.agents_checked: set = set()  # reserve servers whose agent is checked this run
         # K38: what is going on inside a change, for the log under the tasks of S8.
         self.on_note: Callable[[PlanItem, str, dict], None] = lambda *_args: None
         self.ask_diff: Callable[[str], bool] = lambda _diff: True
@@ -365,6 +366,31 @@ class Engine:
         self.save()
         return previous, True
 
+    def fresh_agent(self, record: Any) -> Optional[str]:
+        """§8.3 for a reserve server of 3x-ui (K45): S4 checks the agents of the panel's
+        nodes only, so a reserve gets the agent of this KERBEROS before its first change in a
+        run; an old agent would not know the newer parameters. None: the agent is current;
+        else the error kind."""
+        from kerberos.nodes import bootstrap
+
+        if record.uuid in self.agents_checked:
+            return None
+        transport = self.env.transport
+        target = record.target(record.address)
+        try:
+            answer = transport.agent(target, "version")
+            local = bootstrap.agent_sha256()
+            if answer.get("sha256") != local:
+                answer = transport.agent(target, f"update {local}", data=bootstrap.agent_source())
+        except TransportError as exc:
+            return exc.kind
+        except NodeAgentError as exc:
+            return exc.code
+        record.agent = str(answer.get("agent", record.agent))
+        self.env.state.save_node(record)
+        self.agents_checked.add(record.uuid)
+        return None
+
     def reserve_keys(self, item: PlanItem) -> None:
         """K41: `xui.reserve_hostkey` — new host keys on a reserve server of 3x-ui that is in
         place already; nodes.json holds the way in."""
@@ -373,6 +399,11 @@ class Engine:
         if record is None or record.access != "ok":
             self.failed += 1
             self.event("backup", item, "failed", "no_access")
+            return
+        failure = self.fresh_agent(record)
+        if failure is not None:
+            self.failed += 1
+            self.event("backup", item, "failed", failure)
             return
         self.note(item, "log.hostkeys", address=reserve_address(record.uuid))
         failure = self.regenerate_reserve_keys(item, record.target(record.address))

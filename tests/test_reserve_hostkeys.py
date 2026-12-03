@@ -7,6 +7,7 @@ from test_one_button import CHOOSE, GO, LOGIN, OUT, PANEL, titled
 from test_reserve_server import NEW, reserve_node, server_app
 from test_xui_flow import ROLLBACK, last_run
 
+from kerberos.agent import AGENT_VERSION
 from kerberos.copy import t
 from kerberos.demo.xui import RESERVE_IP
 from kerberos.flow import EXIT_OK, EXIT_PARTIAL
@@ -170,6 +171,19 @@ def test_fix_gives_the_reserve_in_place_new_keys():
     )
     found = [f for f in last_run(app)["findingsAfter"] if f["checkId"] == "xui.reserve_hostkey"]
     assert found and all(f["ok"] for f in found)
+
+
+def test_the_reserve_in_place_gets_the_current_agent_before_its_keys():
+    app, _term = reserve_in_place(AGAIN + GO + OUT)
+    node = reserve_node(app)
+    node.agent_version, node.agent_sha = "0.14.0", "0" * 64
+    app.env.transport.log.clear()
+    assert app.run("fix") == EXIT_OK
+    commands = [c for a, c in app.env.transport.log if a == RESERVE_IP]
+    update = next(i for i, c in enumerate(commands) if c.startswith("update "))
+    keys = next(i for i, c in enumerate(commands) if c.startswith("apply hostkeys.regenerate"))
+    assert update < keys and node.agent_version == AGENT_VERSION
+    assert key_change(app)["state"] == "confirmed"
 
 
 def test_a_third_run_plans_nothing_for_the_reserve():
