@@ -811,7 +811,11 @@ class PortalXui(Runner):
         parts = urlsplit(self.location.api)
         self.scheme, self.old_path = parts.scheme, parts.path or "/"
         # §7.6: 3x-ui with webDomain answers 403 to any other Host, so the link names it.
-        self.address = self.location.panel_domain or self.session.snapshot.nodes[0].address
+        # K38: without it, the domain of the panel's certificate: by IP the browser would
+        # refuse that certificate.
+        self.cert_domain = str(self.info.get("certDomain") or "").lower()
+        self.address = (self.location.panel_domain or self.cert_domain
+                        or self.session.snapshot.nodes[0].address)  # fmt: skip
 
     def params(self) -> dict:
         return {"port": self.item.params.get("port"), "domain": self.item.params.get("domain")}
@@ -827,7 +831,7 @@ class PortalXui(Runner):
         """K31: the server's domain when the panel can move to it: a certificate of it on
         this server, and a panel whose settings KERBEROS may write. None: port and path only."""
         domain = server_domain(self.engine, self.item)
-        if not domain or domain == (self.location.panel_domain or "").lower():
+        if not domain or domain in ((self.location.panel_domain or "").lower(), self.cert_domain):
             return None
         certs = (self.local_facts().get("certbot") or {}).get("certs") or []
         if not any(c.get("domain") == domain for c in certs):

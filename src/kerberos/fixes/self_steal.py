@@ -87,6 +87,8 @@ class SelfSteal:
         self.engine.run["changes"].append(change)
         self.current = change
         self.engine.save()
+        # K38: the step in the log under the tasks of S8, its key in copy.py.
+        self.engine.note(self.item, f"log.{fix_id}", domain=self.domain)
         return change
 
     def applied(self, change: Change) -> None:
@@ -128,7 +130,10 @@ class SelfSteal:
     def site(self) -> None:
         self.engine.event("apply", self.item, "running")
         params = {"domain": self.domain, "siteSeed": self.item.params.get("siteSeed", 0)}
-        self.agent("self_steal.site", params)
+        details = self.agent("self_steal.site", params)
+        site = details.get("site") if isinstance(details.get("site"), dict) else {}
+        name = site.get("name") or ""
+        self.engine.note(self.item, "log.site_ok" if name else "log.site_ok.plain", name=name)
 
     def mount(self) -> None:
         facts = (self.session.data["input"].node_data(self.node.uuid).facts) or {}
@@ -484,18 +489,25 @@ class SelfSteal:
                 raise StepFailed(exc.code) from exc
             if online.get(self.node.uuid, False):
                 return
+            self.engine.note(self.item, "log.wait_node", attempt=attempt + 1,
+                             total=CHECK_ATTEMPTS)  # fmt: skip
             if attempt + 1 < CHECK_ATTEMPTS:
                 self.env.clock.sleep(CHECK_PAUSE)
         raise StepFailed("node_offline")
 
-    def reach_site(self, data: Any, ip: str) -> None:
+    def reach_site(self, data: Any, ip: str, port: int = 443) -> None:
         prober = self.env.prober
         for attempt in range(CHECK_ATTEMPTS):
-            tls = prober.tls_names(ip, 443, None)
-            page = prober.http(ip, 443, self.domain, "/") if self.domain in tls.names else None
+            tls = prober.tls_names(ip, port, None)
+            page = prober.http(ip, port, self.domain, "/") if self.domain in tls.names else None
+            # K38: what the check saw, in the log of S8 and kerberos.log.
+            self.engine.note(self.item, "log.check_site", ip=ip, port=port, attempt=attempt + 1,
+                             total=CHECK_ATTEMPTS, tls=tls.error if not tls.ok else "",
+                             names=",".join(tls.names[:3]),
+                             status=page.status if page is not None else "")  # fmt: skip
             if tls.ok and self.domain in tls.names and page and page.status == 200:
                 data.tls[ip] = tls
-                data.pages[(ip, 443, self.domain, "/")] = page or HttpResult(None)
+                data.pages[(ip, port, self.domain, "/")] = page or HttpResult(None)
                 break
             if attempt + 1 < CHECK_ATTEMPTS:
                 self.env.clock.sleep(CHECK_PAUSE)
@@ -567,6 +579,7 @@ class SelfSteal:
         return True
 
     def fail(self, code: str) -> None:
+        self.engine.note(self.item, "log.undo", code=code)
         self.restore_snapshot()
         rolled = self.undo_all(code)
         self.engine.event("check", self.item, "rolled_back" if rolled else "failed",

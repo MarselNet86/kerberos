@@ -19,6 +19,7 @@ from kerberos.checks import (
     is_ip,
     node_target,
     reality_inbounds,
+    reality_port,
     reality_settings,
     stream,
     xhttp_inbounds,
@@ -201,11 +202,14 @@ def no_sni(data: CheckInput) -> list[Finding]:
             continue
         own = [n for n in tls.names if data.resolves_to(n, data.node_ips(item))]
         status = None
+        port = reality_port(data.snapshot, item.node)  # K38: a 3x-ui Reality may not be on 443
         if own:
-            page = data.pages.get((item.ipv4, 443, own[0], "/"))
+            page = data.pages.get((item.ipv4, port, own[0], "/"))
             status = page.status if page else None
         ok = tls.ok and bool(own) and status == 200
         evidence = {"certificate": tls.names[:3], "error": tls.error, "status": status}
+        if port != 443:
+            evidence["port"] = port
         result.append(finding("probe.no_sni", node_target(item.node), ok, evidence))
     return result
 
@@ -592,7 +596,8 @@ def xui_panel_ip(data: CheckInput) -> list[Finding]:
     info = data.snapshot.panel_info
     if not info:
         return []
-    ok = bool(data.snapshot.panel_domain) or not xui_public(info)
+    # K38: a certificate of the server's domain (the installer's) is a panel on that domain.
+    ok = bool(data.snapshot.panel_domain or info.get("certDomain")) or not xui_public(info)
     return [finding("xui.panel_ip", "panel", ok, {"listen": str(info.get("listen") or "")},
                     fix_id="xui.panel_hide" if info.get("db") else None)]  # fmt: skip
 

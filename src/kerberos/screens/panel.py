@@ -654,12 +654,40 @@ def public_ipv4(app: App, location: PanelLocation) -> Optional[str]:
     return value or None
 
 
+def panel_cert_domain(app: App, location: PanelLocation, address: str) -> Optional[str]:
+    """K38: the domain of the panel's own certificate. The 3x-ui installer issues one for
+    the panel and leaves webDomain empty, so the person opens it by that domain: a name of
+    the certificate (not a wildcard) that resolves to this server."""
+    from urllib.parse import urlsplit
+
+    from kerberos.checks import is_ip
+
+    info = location.info or {}
+    if location.panel_domain or not info.get("tls") or app.env.prober is None:
+        return None
+    parts = urlsplit(location.api)
+    if not parts.hostname or not parts.port:
+        return None
+    seen = app.env.prober.tls_names(parts.hostname, parts.port, None)
+    for name in seen.names if seen.ok else []:
+        name = name.strip().lower().rstrip(".")
+        if not name or name.startswith("*.") or is_ip(name) or "." not in name:
+            continue
+        if address in app.env.prober.resolve(name):
+            return name
+    return None
+
+
 def load_xui(app: App, client: Any, location: PanelLocation) -> Optional[PanelSnapshot]:
     from kerberos.panel.xui import origin
 
     address = public_ipv4(app, location)
     if address is None:
         return None
+    domain = panel_cert_domain(app, location, address)
+    if domain:
+        app.env.masker.register(domain)
+        location.info = {**(location.info or {}), "certDomain": domain}
     while True:
         app.draw(t("s2.title"), Text(t("panel.xui.loading")))
         try:

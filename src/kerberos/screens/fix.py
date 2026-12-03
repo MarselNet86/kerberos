@@ -212,9 +212,13 @@ def domain_candidates(session: Session, item: PlanItem, last: dict) -> list[tupl
     found = []
     if last.get(node.uuid):
         found.append((last[node.uuid], t("plan.domain.from.last")))
-    if session.snapshot.kind == "3x-ui" and session.snapshot.panel_domain:
-        # K31: the panel runs on this very server, its domain is the server's.
-        found.append((session.snapshot.panel_domain, t("plan.domain.from.panel")))
+    if session.snapshot.kind == "3x-ui":
+        # K31: the panel runs on this very server, its domain is the server's; K38: also
+        # the domain of its certificate, which the installer leaves out of webDomain.
+        cert = (session.snapshot.panel_info or {}).get("certDomain")
+        for name in (session.snapshot.panel_domain, cert):
+            if name:
+                found.append((str(name), t("plan.domain.from.panel")))
     found.append((node.address, t("plan.domain.from.node")))
     for host in session.snapshot.node_hosts(node):
         if not host.is_disabled and not host.is_hidden:
@@ -1270,12 +1274,23 @@ def step_apply(app: App, session: Session) -> Any:
         session.data["progress"] = progress
 
     keys = (("Ctrl+C", t("keys.interrupt")),)
+    from kerberos.screens.apply_log import ApplyLog
+
+    # K38: the log of what is going on, under the tasks (or the board).
+    log = ApplyLog(app, session)
+    body = Stack(progress if one_button else board, Text(""), log.view(), flex=2)
+
+    def on_note(item: PlanItem, key: str, values: dict) -> None:
+        log.note(item, key, values)
+        # A check waits between its tries: the line of each try shows at once.
+        app.draw(t("s8.title"), body, keys)
 
     def on_event(step: str, item: PlanItem, state: str, note: str) -> None:
+        log.event(step, item, state, note)
         if one_button:
             progress.event(item, state, note)
             # A task can take minutes (a certificate, packages): the list moves on each step.
-            app.draw(t("s8.title"), progress, keys)
+            app.draw(t("s8.title"), body, keys)
             return
         name = app.mask(node_name(session, item.target, item.params))
         if step == "backup" and state == "running":
@@ -1288,6 +1303,7 @@ def step_apply(app: App, session: Session) -> Any:
             board.finish(name, Text(text, style="risk.high"))
 
     engine = Engine(app, session, chosen, on_event)
+    engine.on_note = on_note
     engine.ask_diff = lambda diff: ask_overwrite(app, diff)
     engine.ask_outside = lambda port, command: ask_outside(app, port, command)
     from kerberos.screens.rollback import ask_old_port
@@ -1305,7 +1321,7 @@ def step_apply(app: App, session: Session) -> Any:
         item = engine.current
         if one_button and item is not None:
             progress.begin(item)
-            app.draw(t("s8.title"), progress, keys)
+            app.draw(t("s8.title"), body, keys)
         engine.step()
         if one_button:
             progress.finish(item)
@@ -1320,9 +1336,8 @@ def step_apply(app: App, session: Session) -> Any:
         return None
 
     try:
-        app.interact(t("s8.title"), progress if one_button else board, keys,
-                     lambda _key: None, timeout=0, tick=tick, interrupt=interrupt,
-                     typing=True)  # fmt: skip
+        app.interact(t("s8.title"), body, keys, lambda _key: None, timeout=0, tick=tick,
+                     interrupt=interrupt, typing=True)  # fmt: skip
     finally:
         app.busy = False
     finish_run(app, session, engine)

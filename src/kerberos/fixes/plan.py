@@ -11,7 +11,7 @@ import random
 from dataclasses import dataclass, field
 from typing import Optional
 
-from kerberos.checks import CheckInput, spec
+from kerberos.checks import CheckInput, reality_port, spec
 from kerberos.fixes.model import Finding
 from kerberos.fixes.own_profile import needs_own, other_inbounds, profile_name, squad_params
 
@@ -400,9 +400,11 @@ def self_steal_blocker(data: CheckInput, node) -> Optional[str]:
     # A renewal on :80 that KERBEROS cannot move to nginx would stop renewing (§10.4, K16).
     if any(r.get("blocked") for r in (node.facts or {}).get("acme") or []):
         return "acme_standalone"
-    on443 = [s for s in listening if s["port"] == 443 and s["proto"] == "tcp"]
-    xray = any(is_xray(s.get("process")) for s in on443) or xui_port(data, node, 443)
-    if on443 and not xray:
+    # The port Reality answers on: 443, or a 3x-ui inbound's own (K38).
+    port = reality_port(data.snapshot, node.node)
+    held = [s for s in listening if s["port"] == port and s["proto"] == "tcp"]
+    xray = any(is_xray(s.get("process")) for s in held) or xui_port(data, node, port)
+    if held and not xray:
         return "port443"
     return None
 
@@ -417,6 +419,8 @@ def xui_domain(data: CheckInput) -> Optional[str]:
     if not ip or data.snapshot.kind != "3x-ui":
         return None
     names = [data.snapshot.panel_domain or ""]
+    # K38: the domain of the panel's certificate, when webDomain is empty (the installer).
+    names.append(str((data.snapshot.panel_info or {}).get("certDomain") or ""))
     names += [h.sni for h in data.snapshot.hosts if not h.is_disabled and h.sni]
     for name in names:
         name = name.lower().rstrip(".")
