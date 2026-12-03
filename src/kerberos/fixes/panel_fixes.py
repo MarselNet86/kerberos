@@ -34,6 +34,7 @@ PANEL_ITEMS = {
     "xui.sub_json",
     "xui.xray_template",
     "xui.reserve",
+    "xui.reality_port",
 }
 PING_TYPE = "proxy-head"
 
@@ -163,6 +164,7 @@ class PanelFixes:
             "xui.sub_json": self.xui_subscription,
             "xui.xray_template": self.xui_xray,
             "xui.reserve": self.xui_reserve,
+            "xui.reality_port": self.reality_port,
         }[item.fix_id]
         self.engine.event("backup", item, "running")
         self.current = None
@@ -308,6 +310,56 @@ class PanelFixes:
         xui_xray.write(self.client, change, self.engine.store, self.engine.run["runId"],
                        self.engine.save, restart=not xui_xray.restarts_itself(version))  # fmt: skip
         return change
+
+    def reality_port(self, item: Any) -> Change:
+        """K46: Reality of this server or of a reserve to 443 (§7.6 «Reality на 443»)."""
+        from kerberos.fixes import xui_port
+
+        ref = item.params.get("node") or ""
+        ids = list(item.params.get("inbounds") or [])
+        change = self.change("xui.reality_port", item.target, {"node": ref, "inbounds": ids})
+        self.current = change
+        self.engine.note(item, "log.xui.reality_port", address=item.params.get("address", ""))
+        refusal = self.port_443_taken(ref, change["params"]["inbounds"])
+        if refusal:
+            raise Refused(refusal)
+        xui_port.write(self.client, change, self.engine.save)
+        return change
+
+    def port_443_taken(self, ref: str, ids: list) -> Optional[str]:
+        """Right before the write: another inbound of that server in the panel, or anything
+        listening on TCP 443 there (the agent says). None: free."""
+        from kerberos.fixes import xui_port
+        from kerberos.nodes.transport import NodeAgentError, TransportError
+        from kerberos.state import reserve_address
+
+        if reserve_address(ref):
+            same = [i for i in self.client.node_inbounds()
+                    if any(i["id"] == x for x in ids) or i["port"] == xui_port.PORT]  # fmt: skip
+            node_ids = {(i.get("raw") or {}).get("nodeId") for i in same if i["id"] in ids}
+            same = [i for i in same if (i.get("raw") or {}).get("nodeId") in node_ids]
+        else:
+            same = self.client.inbounds()
+        if any(xui_port.holds_443(same, but=ident) for ident in ids):
+            return "port_busy"
+        record = self.env.state.node(ref)
+        try:
+            if reserve_address(ref):
+                if record is None or record.access != "ok":
+                    return "no_access"
+                failure = self.engine.fresh_agent(record)
+                if failure is not None:
+                    return failure
+                listening = self.env.transport.agent(record.target(record.address),
+                                                     "xui-node").get("listening")  # fmt: skip
+            else:
+                listening = self.env.transport.agent(self.engine.target(ref),
+                                                     "facts").get("listening")  # fmt: skip
+        except TransportError as exc:
+            return exc.kind
+        except NodeAgentError as exc:
+            return exc.code
+        return "port_busy" if xui_port.tcp_443(listening or []) else None
 
     def xui_reserve(self, item: Any) -> Change:
         """K37: the reserve server of 3x-ui — its clients, the JSON subscription for Happ, a
@@ -597,6 +649,10 @@ class PanelFixes:
                 from kerberos.fixes import xui_reserve
 
                 return xui_reserve.matches(self.client, change)
+            if item.fix_id == "xui.reality_port":
+                from kerberos.fixes import xui_port
+
+                return xui_port.matches(self.client, change) and self.answers_443(item)
             if item.fix_id == "xui.xray_template":
                 from kerberos.fixes import xui_xray
 
@@ -626,6 +682,26 @@ class PanelFixes:
         except PanelError:
             return False
         return True
+
+    def answers_443(self, item: Any) -> bool:
+        """K46: TLS meets Reality on <IPv4>:443 from this server; the node of a reserve
+        takes a few seconds to restart its Xray."""
+        from kerberos.fixes.reserve_steal import reserve_ipv4
+        from kerberos.fixes.self_steal import CHECK_ATTEMPTS, CHECK_PAUSE
+        from kerberos.fixes.xui_port import PORT
+
+        ip = reserve_ipv4(self.env.prober, item.params.get("address") or "")
+        if not ip:
+            return False
+        for attempt in range(CHECK_ATTEMPTS):
+            tls = self.env.prober.tls_names(ip, PORT, None)
+            self.engine.note(item, "log.check_port", ip=ip, port=PORT, attempt=attempt + 1,
+                             total=CHECK_ATTEMPTS, tls=tls.error if not tls.ok else "")  # fmt: skip
+            if tls.ok:
+                return True
+            if attempt + 1 < CHECK_ATTEMPTS:
+                self.env.clock.sleep(CHECK_PAUSE)
+        return False
 
     def padding_matches(self, change: Change, hosts: dict) -> bool:
         """The server and every client of the inbound carry the same padding fields."""

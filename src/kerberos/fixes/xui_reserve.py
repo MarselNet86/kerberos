@@ -137,19 +137,26 @@ def reserve_sites(main: list[dict], node_inbounds: list[dict], nodes: list[dict]
     for row in balancers or []:
         if row["enabled"] and set(row["inboundIds"]) & main_ids:
             joined |= set(row["inboundIds"]) - main_ids
+    from kerberos.fixes.xui_port import holds_443
+
     names = {n["id"]: n for n in nodes}
     found = []
     for item in node_inbounds:
-        node = names.get((item.get("raw") or {}).get("nodeId"))
+        node_id = (item.get("raw") or {}).get("nodeId")
+        node = names.get(node_id)
         stream = item.get("streamSettings") or {}
         if item["id"] not in joined or node is None or stream.get("security") != "reality":
             continue
+        # K46: whether another inbound of that node holds 443, and whether KERBEROS made it
+        same = [i for i in node_inbounds if (i.get("raw") or {}).get("nodeId") == node_id]
         reality = stream.get("realitySettings") or {}
         target = str(reality.get("target") or reality.get("dest") or "")
         found.append({"id": item["id"], "tag": item["tag"], "port": item["port"],
                       "address": node["address"], "target": target,
                       "names": [n for n in reality.get("serverNames") or [] if n],
-                      "own": own_stub(target, node["address"])})  # fmt: skip
+                      "own": own_stub(target, node["address"]),
+                      "made": item.get("remark") == RESERVE_REMARK,
+                      "busy443": holds_443(same, but=item["id"])})  # fmt: skip
     return found
 
 
@@ -354,8 +361,9 @@ def reality_site(address: str) -> str:
 
 
 def free_port(wanted: int, busy: list[int]) -> Optional[int]:
-    """The main's port when it is free on the reserve, else 443, else none."""
-    for port in (wanted, 443):
+    """443 when it is free on the reserve, else the main's port, else none (K46: a site of
+    «Свой домен» behind Reality answers a browser on 443 only)."""
+    for port in (443, wanted):
         if port not in busy:
             return port
     return None

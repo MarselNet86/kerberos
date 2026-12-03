@@ -288,9 +288,10 @@ def test_the_foreign_site_is_from_the_list_and_the_same_every_time():
     assert xui_reserve.reality_site(RESERVE_IP) == xui_reserve.reality_site(RESERVE_IP)
 
 
-def test_the_port_is_the_mains_else_443_else_none():
-    assert xui_reserve.free_port(8443, [22, 2053]) == 8443
-    assert xui_reserve.free_port(8443, [22, 8443]) == 443
+def test_the_port_is_443_else_the_mains_else_none():
+    # K46: a site of «Свой домен» behind Reality answers a browser on 443 only
+    assert xui_reserve.free_port(8443, [22, 2053]) == 443
+    assert xui_reserve.free_port(8443, [22, 443]) == 8443
     assert xui_reserve.free_port(8443, [8443, 443]) is None
 
 
