@@ -361,7 +361,9 @@ class PanelFixes:
         transport = self.env.transport
         details["install"], details["inboundCreated"] = None, None
         self.engine.save()
-        if server.get("regenerateKeys"):
+        done = any(c["fixId"] == "hostkeys.regenerate" and c["target"] == f"node:{record.uuid}"
+                   and c["state"] == "confirmed" for c in self.engine.run["changes"])  # fmt: skip
+        if server.get("regenerateKeys") and not done:
             # K40: the same host key as a server KERBEROS knows; a failure leaves the old keys
             # and the reserve goes on: it matters more than the key.
             self.engine.note(item, "log.hostkeys", address=server["address"])

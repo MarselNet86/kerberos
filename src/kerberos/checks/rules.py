@@ -153,6 +153,25 @@ def shared_hostkey(data: CheckInput) -> list[Finding]:
     return result
 
 
+@check("xui.reserve_hostkey", "hosting", "medium", "hostkeys.regenerate", "fix",
+       panels=("3x-ui",))  # fmt: skip
+def xui_reserve_hostkey(data: CheckInput) -> list[Finding]:
+    """K41: a reserve server from the image of this server (or of another reserve) shows the
+    same host key: scanners link the two by it. The keys are those KERBEROS pinned."""
+    from kerberos.state import reserve_address
+
+    result = []
+    for reserve in data.server_keys:
+        if not reserve_address(reserve["uuid"]):
+            continue
+        others = [s.get("name") or s["address"] for s in data.server_keys
+                  if s["uuid"] != reserve["uuid"]
+                  and s["fingerprint"] == reserve["fingerprint"]]  # fmt: skip
+        result.append(finding("xui.reserve_hostkey", f"node:{reserve['uuid']}", not others,
+                              {"fingerprint": reserve["fingerprint"], "with": others}))  # fmt: skip
+    return result
+
+
 @check("fleet.one_zone", "hosting", "medium", None, "manual")
 def one_zone(data: CheckInput) -> list[Finding]:
     if len(data.nodes) < 3:
