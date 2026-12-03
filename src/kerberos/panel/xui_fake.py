@@ -135,6 +135,10 @@ class FakeXui:
         self.node_remotes: dict = {}  # node id -> its entry of `remotes` (K39)
         self.node_fields: dict = {}  # node id -> how it was added: scheme, port, TLS mode
         self.key_pairs = 0  # Reality key pairs made (K39)
+        # K45: what each node runs of its inbounds. A node refuses a pushed REALITY target on
+        # loopback or a private address unless it runs that one already (inbound_push_guard).
+        self.node_applied: dict = {}
+        self.refused: list = []
 
     # -- test helpers ------------------------------------------------------
     def fail(self, method: str, path: str, kind: Union[int, str], times: int = 1) -> None:
@@ -713,12 +717,29 @@ class FakeXui:
         if json.loads(data["settings"]) != _object(current["settings"]):
             raise ContractError("clients changed: KERBEROS must send them back as read")
         check_stream(json.loads(data["streamSettings"]))
+        if current.get("nodeId"):
+            self._push(ident, json.loads(data["streamSettings"]))
         stored = copy.deepcopy(data)
         if self.version >= 3:
             for key in ("settings", "streamSettings", "sniffing"):
                 stored[key] = json.loads(stored[key])
         current.update(stored)
         return self._ok(self._answer(current))
+
+    def node_stream(self, ident: int) -> dict:
+        """The stream settings the node runs for one of its inbounds (K45)."""
+        return self.node_applied.get(ident) or self.stream(ident)
+
+    def _push(self, ident: int, stream: dict) -> None:
+        """The master pushes an inbound to its node: the node takes it, or refuses a
+        REALITY target that reaches the node itself and keeps what it runs (v3.12)."""
+        target = str((stream.get("realitySettings") or {}).get("target") or "")
+        running = self.node_stream(ident)
+        before = str((running.get("realitySettings") or {}).get("target") or "")
+        if target != before and reaches_host(target):
+            self.refused.append((ident, target))
+            return
+        self.node_applied[ident] = copy.deepcopy(stream)
 
     def _answer(self, item: dict) -> dict:
         answer = copy.deepcopy(item)
@@ -737,6 +758,29 @@ class FakeXui:
     @staticmethod
     def _fail(msg: str) -> tuple[int, bytes]:
         return 200, json.dumps({"success": False, "msg": msg, "obj": None}).encode()
+
+
+def reaches_host(target: str) -> bool:
+    """3x-ui's isPublicRelayTarget, negated: loopback, private, a name without a dot."""
+    import ipaddress
+
+    host, _, port = target.strip().rpartition(":")
+    if not port or target.startswith(("/", "@")):
+        return True
+    host = host.strip("[]")
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        name = host.lower().rstrip(".")
+        return "." not in name or name == "localhost" or name.endswith(".localhost")
+    # Go's IsPrivate is RFC 1918 and fc00::/7 only: documentation ranges are public there
+    private = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")
+    rfc1918 = any(
+        ip in ipaddress.ip_network(n)
+        for n in private
+        if ip.version == ipaddress.ip_network(n).version
+    )
+    return ip.is_loopback or rfc1918 or ip.is_unspecified or ip.is_link_local
 
 
 def check_stream(stream: dict) -> None:

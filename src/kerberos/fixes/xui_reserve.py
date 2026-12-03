@@ -132,8 +132,6 @@ def reserve_sites(main: list[dict], node_inbounds: list[dict], nodes: list[dict]
                   balancers: Optional[list[dict]]) -> list[dict]:  # fmt: skip
     """K44: the Reality of every reserve that stands in for the main (an inbound of another
     node in an enabled balancer with a main inbound): where it points and its names."""
-    from kerberos.fixes.xui_self_steal import STUB
-
     main_ids = {i["id"] for i in main}
     joined: set = set()
     for row in balancers or []:
@@ -151,8 +149,26 @@ def reserve_sites(main: list[dict], node_inbounds: list[dict], nodes: list[dict]
         found.append({"id": item["id"], "tag": item["tag"], "port": item["port"],
                       "address": node["address"], "target": target,
                       "names": [n for n in reality.get("serverNames") or [] if n],
-                      "own": target == STUB})  # fmt: skip
+                      "own": own_stub(target, node["address"])})  # fmt: skip
     return found
+
+
+def own_stub(target: str, address: str) -> bool:
+    """The stub site of KERBEROS: on loopback, or (K45) on the reserve's own IPv4, port 8445:
+    a node of 3x-ui does not take a pushed target on loopback."""
+    from kerberos.fixes.xui_self_steal import STUB
+
+    if target == STUB:
+        return True
+    host, _, port = target.rpartition(":")
+    if port != STUB.rpartition(":")[2] or not host:
+        return False
+    try:
+        import ipaddress
+
+        return ipaddress.ip_address(host).version == 4
+    except ValueError:
+        return host == address
 
 
 # -- the settings of the JSON subscription -----------------------------------------

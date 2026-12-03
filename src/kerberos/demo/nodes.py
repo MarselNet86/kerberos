@@ -219,8 +219,10 @@ class DemoProber(FakeProber):
             # K44: a reserve server, a node of the 3x-ui panel: its inbound in the panel.
             ids = {n["id"] for n in self.xui.nodes if n["address"] == ip}
             for item in self.xui.inbounds:
-                stream = self.xui.stream(item["id"])
-                if item.get("nodeId") in ids and stream.get("security") == "reality":
+                if item.get("nodeId") not in ids:
+                    continue
+                stream = self.xui.node_stream(item["id"])  # what the node runs (K45)
+                if stream.get("security") == "reality":
                     return stream.get("realitySettings") or {}
         if self.panel is None:
             return {}
@@ -240,7 +242,8 @@ class DemoProber(FakeProber):
         reality = self._reality(ip)
         site = node.state.get("site") if node else None
         dest = reality.get("target") or reality.get("dest")
-        if site and dest == "127.0.0.1:8445" and site in reality.get("serverNames", []):
+        stubs = ("127.0.0.1:8445", f"{ip}:8445")  # K45: a reserve's site on its own IPv4
+        if site and dest in stubs and site in reality.get("serverNames", []):
             return site
         return ""
 

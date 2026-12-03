@@ -258,8 +258,11 @@ def apply_site(node: FakeNode, params: dict, change_id: str) -> tuple[dict, Call
     site = {"title": spec["title"], "kind": spec["kind"], "background": theme["background"],
             "accent": theme["accent"]}  # fmt: skip
     renewals = [{"tool": r["tool"], "name": r["name"], "names": r["names"]} for r in moved]
+    # K45: on a 3x-ui reserve the site listens on the server's public IPv4, nft closes it.
+    listen = f"{node.address}:8445" if params.get("listen") == "public" else "127.0.0.1:8445"
+    node.state["stub_listen"] = listen
     return {"domain": domain, "template": layout, "siteSeed": seed, "site": site,
-            "renewals": renewals}, undo  # fmt: skip
+            "renewals": renewals, "listen": listen}, undo  # fmt: skip
 
 
 def apply_mount(node: FakeNode, params: dict, change_id: str) -> tuple[dict, Callable]:

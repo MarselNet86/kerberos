@@ -1,11 +1,14 @@
-"""«Свой домен» of a reserve server of 3x-ui (tech.md §7.6 «Свой домен резерва», K44).
+"""«Свой домен» of a reserve server of 3x-ui (tech.md §7.6 «Свой домен резерва», K44, K45).
 
 The reserve is a node of this panel: a second server with 3x-ui that KERBEROS reaches over
 SSH by its record in nodes.json (K39). The site and certificate go there as on the main
 server (the agent's `self_steal.site`); its Reality inbound is changed through this panel,
-which pushes it to the node, as `xui.reality` changes the main's. An inbound KERBEROS made in
-this very run has no clients with old links: only the domain is left in its names, and there
-is nothing to finalize. Otherwise the old names stay for a day, until `kerberos finalize`.
+which pushes it to the node, as `xui.reality` changes the main's. A node of 3x-ui refuses a
+pushed REALITY target on loopback or a private address (v3.12, inbound_push_guard.go), so
+the site listens on the reserve's own public IPv4 there, closed to everyone else by nft
+(K45). An inbound KERBEROS made in this very run has no clients with old links: only the
+domain is left in its names, and there is nothing to finalize. Otherwise the old names stay
+for a day, until `kerberos finalize`.
 """
 
 from __future__ import annotations
@@ -79,6 +82,10 @@ class ReserveSteal(SelfStealXui):
         if self.inbound is None:
             raise StepFailed("need_reserve")
         self.site()
+        site = next(c for c in self.done if c["fixId"] == "self_steal.site")
+        target = str(site["details"].get("listen") or "")
+        if not target or target.startswith("127."):
+            raise StepFailed("check_failed")  # an agent before 0.15 put the site on loopback
         change = self.change("xui.reality", self.item.target, {"domain": self.domain})
         item = self.panel_call(lambda: self.client.inbound(self.inbound))
         if not (item["enable"] and is_reality(item)):
@@ -86,8 +93,18 @@ class ReserveSteal(SelfStealXui):
             self.engine.finish(change, "failed", "no_reality")
             raise StepFailed("no_reality")
         self.port = int(item["port"])
-        self.point(change, [item], keep_old=not self.fresh)
+        self.point(change, [item], keep_old=not self.fresh, target=target)
         return change
+
+    def site(self) -> None:
+        """The stub site on the reserve's public IPv4 (K45), the rest as on the main."""
+        self.engine.event("apply", self.item, "running")
+        params = {"domain": self.domain, "siteSeed": self.item.params.get("siteSeed", 0),
+                  "listen": "public"}  # fmt: skip
+        details = self.agent("self_steal.site", params)
+        site = details.get("site") if isinstance(details.get("site"), dict) else {}
+        name = site.get("name") or ""
+        self.engine.note(self.item, "log.site_ok" if name else "log.site_ok.plain", name=name)
 
     def verify(self, data: Any, node_data: Any) -> None:
         """§10.4 step 5 on the reserve: TLS without SNI on the port of its Reality shows the
