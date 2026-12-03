@@ -592,7 +592,8 @@ def xui_panel_ip(data: CheckInput) -> list[Finding]:
     info = data.snapshot.panel_info
     if not info:
         return []
-    ok = bool(data.snapshot.panel_domain) or not xui_public(info)
+    # K38: a certificate of the server's domain (the installer's) is a panel on that domain.
+    ok = bool(data.snapshot.panel_domain or info.get("certDomain")) or not xui_public(info)
     return [finding("xui.panel_ip", "panel", ok, {"listen": str(info.get("listen") or "")},
                     fix_id="xui.panel_hide" if info.get("db") else None)]  # fmt: skip
 

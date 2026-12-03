@@ -417,6 +417,8 @@ def xui_domain(data: CheckInput) -> Optional[str]:
     if not ip or data.snapshot.kind != "3x-ui":
         return None
     names = [data.snapshot.panel_domain or ""]
+    # K38: the domain of the panel's certificate, when webDomain is empty (the installer).
+    names.append(str((data.snapshot.panel_info or {}).get("certDomain") or ""))
     names += [h.sni for h in data.snapshot.hosts if not h.is_disabled and h.sni]
     for name in names:
         name = name.lower().rstrip(".")

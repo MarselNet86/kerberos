@@ -212,9 +212,13 @@ def domain_candidates(session: Session, item: PlanItem, last: dict) -> list[tupl
     found = []
     if last.get(node.uuid):
         found.append((last[node.uuid], t("plan.domain.from.last")))
-    if session.snapshot.kind == "3x-ui" and session.snapshot.panel_domain:
-        # K31: the panel runs on this very server, its domain is the server's.
-        found.append((session.snapshot.panel_domain, t("plan.domain.from.panel")))
+    if session.snapshot.kind == "3x-ui":
+        # K31: the panel runs on this very server, its domain is the server's; K38: also
+        # the domain of its certificate, which the installer leaves out of webDomain.
+        cert = (session.snapshot.panel_info or {}).get("certDomain")
+        for name in (session.snapshot.panel_domain, cert):
+            if name:
+                found.append((str(name), t("plan.domain.from.panel")))
     found.append((node.address, t("plan.domain.from.node")))
     for host in session.snapshot.node_hosts(node):
         if not host.is_disabled and not host.is_hidden:

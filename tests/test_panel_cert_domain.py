@@ -1,0 +1,70 @@
+"""K38: the domain of the 3x-ui panel's certificate counts as the server's domain.
+
+Found by the owner's run on a real 3x-ui server: its installer issues the panel a
+certificate of the person's domain and leaves webDomain empty. KERBEROS saw no domain,
+asked for one, and named the panel's new link by IP, where the browser refuses the
+certificate. The person opens the panel by that domain: it is the server's domain.
+"""
+
+from helpers import seen
+from test_domain_question import TO_ASK, asked
+from test_one_button import GO, OUT, PANEL, titled, xui_fix
+
+from kerberos.copy import t
+from kerberos.demo.xui import XUI_IP
+from kerberos.flow import EXIT_OK
+from kerberos.panel.discover import XUI_DB
+from kerberos.probe import TlsResult
+
+PANEL_DOMAIN = "panel.example.com"  # the installer's certificate; webDomain stays empty
+
+
+def with_panel_cert(keys, names=(PANEL_DOMAIN,), resolves=True):
+    app, term = xui_fix(keys)
+    app.env.host.databases[XUI_DB]["webCertFile"] = f"/root/cert/{PANEL_DOMAIN}/fullchain.pem"
+    app.env.host.databases[XUI_DB]["webKeyFile"] = f"/root/cert/{PANEL_DOMAIN}/privkey.pem"
+    app.env.prober.tls[("127.0.0.1", None)] = TlsResult(True, list(names))
+    exists = app.env.xui_transport.exists  # the panel checks its certificate files
+    app.env.xui_transport.exists = lambda path: path.startswith("/root/cert/") or exists(path)
+    if resolves:
+        app.env.prober.dns[PANEL_DOMAIN] = [XUI_IP]
+    return app, term
+
+
+def test_the_panel_domain_is_put_in_without_a_question():
+    app, term = with_panel_cert(TO_ASK + ["esc"] + GO + PANEL + OUT)  # Esc: no reserve
+    assert app.run("fix") == EXIT_OK
+    assert not asked(term), "the domain is known: nothing to ask"
+    start = titled(term, "start.title")[-1]
+    assert t("start.domain.ok", node="panel", domain=PANEL_DOMAIN) in start
+    row = next(i for i in app.session.data["plan"] if i.fix_id == "self_steal")
+    assert row.params["domain"] == PANEL_DOMAIN
+    assert app.session.data["domain_from"][row.node_uuid] == t("plan.domain.from.panel")
+
+
+def test_the_new_panel_link_names_the_domain_not_the_ip():
+    app, term = with_panel_cert(TO_ASK + ["esc"] + GO + PANEL + OUT)
+    app.run("fix")
+    login = [f for f in titled(term, "s8.title") if f"https://{PANEL_DOMAIN}:" in f]
+    assert login, "the person opens the panel by its domain"
+    assert not seen(term, f"https://{XUI_IP}:"), "by IP the browser refuses the certificate"
+
+
+def test_a_panel_on_its_certificates_domain_does_not_open_by_ip():
+    app, _term = with_panel_cert(TO_ASK + ["esc", "q", "enter"])
+    app.run("fix")
+    found = {f["checkId"]: f for f in app.session.data["run"]["findings"]}
+    assert found["xui.panel_ip"]["ok"]
+
+
+def test_a_name_that_is_not_this_server_is_not_its_domain():
+    app, term = with_panel_cert(TO_ASK + ["esc", "esc", "q", "enter"], resolves=False)
+    app.run("fix")
+    assert asked(term), "the certificate's name points elsewhere: KERBEROS asks"
+
+
+def test_a_wildcard_or_an_address_is_no_domain():
+    app, term = with_panel_cert(TO_ASK + ["esc", "esc", "q", "enter"],
+                                names=("*.example.com", XUI_IP))  # fmt: skip
+    app.run("fix")
+    assert asked(term)
