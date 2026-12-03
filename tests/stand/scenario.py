@@ -276,9 +276,10 @@ def certbot_conffile() -> None:
         with open(CLI_INI, "w") as fh:
             fh.write(CLI_TEXT)
 
-    def site(name: str) -> None:
+    def site(name: str, listen: str = "local") -> None:
         code, answer = agent("apply", "self_steal.site", str(uuid.uuid4()),
-                             payload={"domain": STAND_DOMAIN, "siteSeed": 1})  # fmt: skip
+                             payload={"domain": STAND_DOMAIN, "siteSeed": 1,
+                                      "listen": listen})  # fmt: skip
         # certbot_failed: the install went through and the site step reached certbot.
         report(f"{name}: certbot installs", code != 0
                and answer.get("error", {}).get("code") == "certbot_failed",
@@ -291,10 +292,16 @@ def certbot_conffile() -> None:
         report(f"{name}: the person's cli.ini stays", open(CLI_INI).read() == CLI_TEXT)
         report(f"{name}: the site went back", not any(
             STAND_DOMAIN in s["serverNames"] for s in facts()["nginx"]["sites"]))  # fmt: skip
+        # K45: the guard of a reserve's site loads before certbot and goes with the rollback.
+        report(f"{name}: no stub guard left", "inet kerberos_stub" not in facts()["nftTables"]
+               and not os.path.exists("/etc/kerberos/stub.nft"))  # fmt: skip
 
     try:
         fresh()
         site("cli.ini before certbot")
+        fresh()
+        # certbot_failed here means the nft table of the public stub site loaded first (K45).
+        site("site of a 3x-ui reserve", listen="public")
         fresh()
         # What the agent did before: nobody answers dpkg, stdin at EOF.
         old = subprocess.run(["apt-get", "install", "-y", "-q", "certbot"], env=env,
