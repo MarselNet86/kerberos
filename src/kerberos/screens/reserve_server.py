@@ -18,11 +18,12 @@ from kerberos.copy import t
 from kerberos.nodes.transport import NodeAgentError, Target, TransportError, ssh_host
 from kerberos.panel.model import Node
 from kerberos.screens.access import OK, AccessFailed, AccessScreen, ensure_key, reason_of
+from kerberos.state import RESERVE_PREFIX
 
 if TYPE_CHECKING:
     from kerberos.app import App, Session
 
-PREFIX = "reserve:"  # the uuid of the reserve server in nodes.json
+PREFIX = RESERVE_PREFIX  # the uuid of the reserve server in nodes.json
 
 
 def record_uuid(address: str) -> str:
@@ -48,6 +49,22 @@ class ReserveAccess(AccessScreen):
         address = ssh_host(self.node.address, prober.resolve if prober is not None else None)
         return Target(self.node.uuid, self.node.name, address, self.port)
 
+    def shared_with(self, blob: Optional[str]) -> list[str]:
+        """K40: the servers KERBEROS knows (nodes.json) that show this host key; this server
+        first. One image of the hoster gives its servers one key, and scanners link them."""
+        if not blob:
+            return []
+        state = self.app.env.state
+        names = []
+        for uuid, record in sorted(state.nodes().items(), key=lambda kv: kv[0] != "local"):
+            if uuid == self.node.uuid:
+                continue
+            target = record.target(record.address)
+            if state.pinned(target.address, target.port) == blob:
+                names.append(t("xui_reserve.server.this") if uuid == "local"
+                             else self.app.mask(record.name))  # fmt: skip
+        return names
+
     def confirm_key(self, target: Target, key: Any) -> bool:
         """A new key: its fingerprint and where to check it; a changed one: as §8.1."""
         state = self.app.env.state
@@ -56,9 +73,15 @@ class ReserveAccess(AccessScreen):
             return True
         if pinned is not None:
             return self.confirm_changed(self.node, target, key)
-        prompt = Group(Text(t("xui_reserve.server.key", address=self.app.mask(self.node.name),
-                              fingerprint=key.fingerprint)),  # fmt: skip
-                       Text(t("access.hostkey_hint"), style="muted"))  # fmt: skip
+        lines = [Text(t("xui_reserve.server.key", address=self.app.mask(self.node.name),
+                        fingerprint=key.fingerprint)),
+                 Text(t("access.hostkey_hint"), style="muted")]  # fmt: skip
+        same = self.shared_with(key.blob)
+        if same:
+            lines.append(Text(t("xui_reserve.server.key_same", servers=", ".join(same),
+                                address=self.app.mask(self.node.name)),
+                              style="risk.medium"))  # fmt: skip
+        prompt = Group(*lines)
         items = [("yes", t("xui_reserve.server.key_ok"), ""), ("no", t("keys.back"), "")]
         return self.ask_menu(prompt, items, skip=t("keys.back")) == "yes"
 
@@ -104,4 +127,5 @@ class ReserveAccess(AccessScreen):
                            reason=t("access.reason.failed", detail=exc.code))  # fmt: skip
         finally:
             self.action = ""
-        return {**info, "address": self.node.address}, None
+        shared = self.shared_with(state.pinned(target.address, target.port))
+        return {**info, "address": self.node.address, "sharedKey": shared}, None

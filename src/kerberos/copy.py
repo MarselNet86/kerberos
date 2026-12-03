@@ -1200,6 +1200,17 @@ TEXT: dict[str, str] = {
         "заблокируют и его."
     ),
     "xui_reserve.server.key": "Ключ сервера {address}: {fingerprint}",
+    "xui_reserve.server.key_same": (
+        "Такой же ключ у {servers}: так бывает у серверов из одного образа хостера. По "
+        "одинаковому ключу сканеры связывают серверы, поэтому KERBEROS перевыпустит ключи "
+        "сервера {address}, когда будет ставить резерв."
+    ),
+    "xui_reserve.server.this": "этого сервера",
+    "fix.xui_reserve.warning.hostkeys": (
+        "У {address} такой же ключ сервера, как у {servers}: KERBEROS перевыпустит его ключи. "
+        "Если вы входили на {address} со своего компьютера, перед входом выполните "
+        "ssh-keygen -R {address}."
+    ),
     "xui_reserve.server.key_ok": "Ключ мой, продолжить",
     "xui_reserve.server.unreachable": (
         "{address} не отвечает по SSH на порту {port}: проверьте адрес и порт."
@@ -1215,6 +1226,9 @@ TEXT: dict[str, str] = {
     ),
     "log.xui_install": "ставлю 3x-ui {version} на {address}: до пары минут",
     "log.xui_installed": "3x-ui поставлена, панель резерва на порту {port}",
+    "log.hostkeys": "перевыпускаю ключи сервера {address}: такой же ключ у другого сервера",
+    "log.hostkeys_done": "новый ключ сервера {address}: {fingerprint}",
+    "log.hostkeys_failed": "ключи сервера не перевыпущены, остались прежние: {reason}",
     "log.xui_node_added": "резервный сервер добавлен узлом этой панели",
     "log.xui_inbound_made": "создал на резерве инбаунд {tag}",
     "error.no_access": "нет доступа к резервному серверу: добавьте его снова",

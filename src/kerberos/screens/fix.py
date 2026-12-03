@@ -49,6 +49,7 @@ from kerberos.screens.check import (
     without_access,
     write_report,
 )
+from kerberos.state import reserve_address
 from kerberos.ui.keys import hotkey
 from kerberos.ui.palette import SYMBOL_FAIL, SYMBOL_OK, SYMBOL_ROLLED_BACK
 from kerberos.ui.widgets import (
@@ -101,6 +102,11 @@ def warning_of(item: PlanItem, kind: str = "remnawave") -> Optional[str]:
                 install = " " + t("fix.xui_reserve.warning.install",
                                   address=item.params.get("reserveNode") or "",
                                   version=RELEASE)  # fmt: skip
+            server = item.params.get("newServer") or {}
+            if server.get("regenerateKeys"):
+                install += " " + t("fix.xui_reserve.warning.hostkeys",
+                                   address=server.get("address", ""),
+                                   servers=", ".join(server.get("sharedWith") or []))  # fmt: skip
             return (t("fix.xui_reserve.warning") + install + " "
                     + t("fix.xui_reserve.warning.node"))  # fmt: skip
         return t("fix.xui_reserve.warning")
@@ -682,6 +688,10 @@ def ask_reserve_server(app: App, session: Session, item: PlanItem, title: str) -
         present = bool(info.get("present"))
         item.params["newServer"] = {"address": address, "sshPort": int(fields[1].value),
                                     "node": record_uuid(address)}  # fmt: skip
+        if info.get("sharedKey"):
+            # K40: the same host key as a server KERBEROS knows: its keys are made anew.
+            item.params["newServer"].update(regenerateKeys=True,
+                                            sharedWith=list(info["sharedKey"]))  # fmt: skip
         item.params["newNode"] = {
             "name": node_name(item.params.get("nodes") or []), "scheme": "https",
             "address": address, "port": info.get("port") if present else None,
@@ -1633,9 +1643,11 @@ def change_texts(app: App, session: Session, changes: list[dict]) -> list[Text]:
             lines.append(Text("  " + hosts, style="muted"))
         for key in details.get("hostKeys", []):
             if key.get("type") == "ED25519":
-                node = session.snapshot.node(change["target"].partition(":")[2])
+                ref = change["target"].partition(":")[2]
+                node = session.snapshot.node(ref)
+                address = node.address if node else reserve_address(ref)
                 lines.append(Text("  " + t("s9.hostkey", fingerprint=key["fingerprint"],
-                                           address=app.mask(node.address if node else "")),
+                                           address=app.mask(address)),
                                   style="muted"))  # fmt: skip
     return lines
 

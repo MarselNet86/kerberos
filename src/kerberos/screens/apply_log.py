@@ -49,6 +49,9 @@ def note_text(key: str, values: dict) -> str:
         return t(key, ip=values.get("ip", ""), port=values.get("port", ""),
                  attempt=values.get("attempt", ""), total=values.get("total", ""),
                  seen=seen(values))  # fmt: skip
+    if key == "log.hostkeys_failed":
+        reason = str(values.get("reason", ""))
+        return t(key, reason=TEXT.get(f"error.{reason}", reason))
     return t(key, **values) if key in TEXT else key
 
 

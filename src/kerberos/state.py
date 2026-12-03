@@ -24,6 +24,14 @@ if TYPE_CHECKING:
 DEFAULT_ROOT = Path("/var/lib/kerberos")
 LOCK_STEP = 5.0  # seconds between two tries of a lock that is busy
 ADMIN_MODES = ("mine", "create")  # the answers of §8.5 that are remembered (K25)
+RESERVE_PREFIX = "reserve:"  # K39: the uuid of a 3x-ui reserve server in nodes.json
+
+
+def reserve_address(uuid: str) -> str:
+    """The address of a reserve server's record, "" for a node of the panel."""
+    return uuid[len(RESERVE_PREFIX) :] if uuid.startswith(RESERVE_PREFIX) else ""
+
+
 UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 
