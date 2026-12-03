@@ -34,6 +34,17 @@ def due_items(store: RunStore, now: datetime, run_id: Optional[str] = None) -> l
     return found
 
 
+def next_due(store: RunStore, now: datetime, run_id: Optional[str] = None) -> Optional[datetime]:
+    """When the earliest finalization that is not due yet will be: what `kerberos finalize`
+    says when there is nothing to do yet. None: none is waiting."""
+    waiting = [parse_time(item["due"]) for run in store.runs()
+               if run_id is None or run["runId"] == run_id
+               for item in run.get("pending", [])
+               if item.get("action") == "finalize"
+               and parse_time(item["due"]) > now]  # fmt: skip
+    return min(waiting) if waiting else None
+
+
 def finalize_items(client: PanelClient, store: RunStore, pairs: list) -> list:
     """Remove old names; returns the items that failed. Running twice changes nothing."""
     failed = []
