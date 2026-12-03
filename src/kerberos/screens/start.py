@@ -66,6 +66,8 @@ def task_title(group: str) -> str:
 def estimate(members: list[PlanItem]) -> str:
     seconds = sum(SECONDS.get(i.fix_id, OTHER_SECONDS)
                   + (INSTALL_SECONDS if i.params.get("reserveInstall") else 0)
+                  + (SECONDS["hostkeys.regenerate"]
+                     if (i.params.get("newServer") or {}).get("regenerateKeys") else 0)
                   for i in members)  # fmt: skip
     return t("start.under_minute") if seconds < 60 else t("start.minutes",
                                                           n=math.ceil(seconds / 60))  # fmt: skip

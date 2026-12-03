@@ -113,7 +113,8 @@ def target_of(app: App, run: dict, change: dict) -> Target:
         f"node:{change['params']['node']}" if change["params"].get("node") else change["target"]
     )
     node = node_of(run, target) or {}
-    record = app.env.state.node(node.get("uuid", ""))
+    # K40: a reserve server of 3x-ui is not among the nodes of the run; nodes.json has it.
+    record = app.env.state.node(node.get("uuid") or target.partition(":")[2])
     if record is not None:
         return record.target(record.address)
     return Target(node.get("uuid", ""), node.get("name", ""), node.get("address", ""),

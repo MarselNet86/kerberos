@@ -12,6 +12,7 @@ from kerberos.checks import spec
 from kerberos.copy import TEXT, t
 from kerberos.fixes.model import TOPICS, Finding
 from kerberos.report.areas import area_of, area_order, area_title, check_short, joined, where
+from kerberos.state import reserve_address
 from kerberos.ui.palette import SYMBOL_RISK, risk_style
 from kerberos.ui.widgets import Block, BlockRow, Column
 
@@ -87,7 +88,7 @@ def change_target(target: str, params: dict, node_names: dict) -> str:
     if kind == "template":
         return t("target.template", name=params.get("name") or ref[:8])
     if kind == "node":
-        return node_names.get(ref, ref[:8])
+        return node_names.get(ref) or reserve_address(ref) or ref[:8]
     return t("target.panel")
 
 

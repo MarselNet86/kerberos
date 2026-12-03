@@ -12,7 +12,7 @@ import hashlib
 from typing import Any, Callable, Optional
 
 from kerberos.nodes.fake import FakeNode
-from kerberos.nodes.fake_fixes import give_fixes
+from kerberos.nodes.fake_fixes import apply_hostkeys, give_fixes
 from kerberos.nodes.keys import PublicKey, demo_blob
 from kerberos.nodes.transport import NodeAgentError
 
@@ -104,8 +104,12 @@ def reserve_server(name: str, address: str, remotes: dict, *, present: Optional[
                     panel_ip=panel_ip)  # fmt: skip
     xui = {"present": True, **present} if present else {"present": False}
     node.state.update(remotes=remotes, arch=arch, xui=xui)
+    # K40: the keys of a server from the image of another are made anew, as on a node.
+    node.state["facts"] = {
+        "hostKeys": [{"type": "ED25519", "fingerprint": node.host_key.fingerprint}]
+    }
     if present:
         register(node)
-    give_fixes(node, {"xui.install": apply_xui_install})
+    give_fixes(node, {"xui.install": apply_xui_install, "hostkeys.regenerate": apply_hostkeys})
     node.handlers.update({"xui-node": xui_node, "xui-token": xui_token})
     return node

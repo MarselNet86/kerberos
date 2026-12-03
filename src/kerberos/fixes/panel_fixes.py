@@ -361,6 +361,13 @@ class PanelFixes:
         transport = self.env.transport
         details["install"], details["inboundCreated"] = None, None
         self.engine.save()
+        if server.get("regenerateKeys"):
+            # K40: the same host key as a server KERBEROS knows; a failure leaves the old keys
+            # and the reserve goes on: it matters more than the key.
+            self.engine.note(item, "log.hostkeys", address=server["address"])
+            failure = self.engine.regenerate_reserve_keys(item, target)
+            if failure is not None:
+                self.engine.note(item, "log.hostkeys_failed", reason=failure)
         installed: Optional[str] = None
         try:
             info = {**transport.agent(target, "xui-node"), "address": server["address"]}

@@ -36,6 +36,12 @@ NODE_API_POLLS = 6
 NODE_API_PAUSE = 5
 
 
+def new_fingerprint(change: Change) -> str:
+    """The new ED25519 key of a hostkeys.regenerate change, as ssh-keygen -l prints it."""
+    return next((k["fingerprint"] for k in change["details"].get("hostKeys", [])
+                 if k.get("type") == "ED25519"), "")  # fmt: skip
+
+
 class Engine:
     def __init__(
         self,
@@ -350,6 +356,63 @@ class Engine:
         change["details"]["previousKey"] = previous
         self.save()
         return previous, True
+
+    def regenerate_reserve_keys(self, item: PlanItem, target: Target) -> Optional[str]:
+        """K40 (§7.6 «Новый сервер»): a reserve server from the image of a server KERBEROS
+        already knows shows the same host key, and scanners link the two by it. Its keys are
+        made anew as on a node (§10.3): the timer of the agent, the new key checked with
+        ssh-keyscan and pinned, the confirm over a new connection. The change has a line of
+        its own in the journal, so `kerberos rollback` takes it back like a node's.
+
+        None: the new keys are in place; else why not (the reserve goes on with the old)."""
+        change: Change = {
+            "changeId": str(uuid.uuid4()),
+            "fixId": "hostkeys.regenerate",
+            "target": f"node:{target.uuid}",
+            "state": "applying",
+            "params": {},
+            "before": None,
+            "details": {},
+            "error": None,
+            "startedAt": iso(self.env.clock),
+            "finishedAt": None,
+        }
+        self.run["changes"].append(change)
+        self.save()
+        try:
+            answer = self.env.transport.agent(
+                target, f"apply hostkeys.regenerate {change['changeId']}", {}
+            )
+        except NodeAgentError as exc:
+            self.failed += 1
+            self.finish(change, "failed", exc.code)
+            return exc.code
+        except TransportError as exc:
+            error = self.rollback(target, change["changeId"], missing_ok=True)
+            if self.settle(change, exc.kind, error, done="failed"):
+                self.failed += 1
+            return exc.kind
+        change["details"] = dict(answer.get("details") or {})
+        change["state"] = answer.get("state") or "applied"
+        self.save()
+        if change["state"] != "pending_confirm":
+            self.finish(change, "applied")
+            return None
+        previous, served = self.pin_new_host_key(target, change)
+        reason = None if served else "hostkey_mismatch"
+        if reason is None and not self.confirm(target, change["changeId"]):
+            reason = "confirm_failed"
+        if reason is not None:
+            error = self.rollback(target, change["changeId"], fresh=True)
+            if previous:
+                self.env.state.pin(target.address, target.port, "ssh-ed25519", previous)
+            if self.settle(change, reason, error):
+                self.failed += 1
+            return reason
+        self.finish(change, "confirmed")
+        self.note(item, "log.hostkeys_done", address=target.name,
+                  fingerprint=new_fingerprint(change))  # fmt: skip
+        return None
 
     def new_port_target(self, target: Target, change: Change) -> Target:
         """§10.3: the same host key answers on the new port; KERBEROS goes there."""
