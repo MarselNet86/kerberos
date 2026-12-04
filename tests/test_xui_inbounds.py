@@ -21,7 +21,7 @@ from kerberos.copy import t
 from kerberos.demo.nodes import base_facts
 from kerberos.demo.xui import XUI_DOMAIN, XUI_IP, reality_stream, xhttp_stream
 from kerberos.fixes import xhttp, xui_inbounds
-from kerberos.fixes.hosts import FINGERPRINTS
+from kerberos.fixes.hosts import FIREFOX
 from kerberos.fixes.journal import RunStore
 from kerberos.fixes.plan import build_plan
 from kerberos.flow import EXIT_OK, EXIT_PARTIAL, EXIT_ROLLBACK_FAILED
@@ -81,7 +81,9 @@ def tls_stream(fp="", **extra):
 
 @pytest.mark.parametrize("protocol, listen, stream, needs", [
     ("vless", "", tls_stream(), True),
-    ("vless", "", tls_stream("chrome"), False),
+    ("vless", "", tls_stream("chrome"), True),  # K52: Chrome's becomes firefox
+    ("vless", "", tls_stream("firefox"), False),
+    ("vless", "", tls_stream("safari"), False),  # another choice of the person's stays
     ("trojan", "", tls_stream(), True),
     ("vless", "", {**reality_stream(), "realitySettings": {"settings": {}}}, True),
     ("vless", "", reality_stream(), False),
@@ -134,7 +136,7 @@ def test_the_fake_builds_links_as_3xui_does():
                                    xPaddingKey="abcdefg", xPaddingHeader="")  # fmt: skip
     panel.inbounds = [raw_inbound(1, 443, "vless", reality_stream()),
                       raw_inbound(2, 2083, "vless", stream)]  # fmt: skip
-    assert panel.link(1) == {"fp": "chrome", "extra": {}}
+    assert panel.link(1) == {"fp": "firefox", "extra": {}}
     assert panel.link(2) == {"fp": "", "extra": {"xPaddingBytes": "80-900",
                                                  "xPaddingObfsMode": True,
                                                  "xPaddingKey": "abcdefg"}}  # fmt: skip
@@ -248,9 +250,9 @@ def change(fix_id, tags):
             "params": {"inbounds": list(tags)}, "before": None, "details": {}}  # fmt: skip
 
 
-def write(client, item, tmp_path, address=XUI_IP, seed=1):
+def write(client, item, tmp_path, seed=1):
     store = RunStore(State(tmp_path), FakeClock())
-    xui_inbounds.write(client, item, store, "run-1", lambda: None, address=address,
+    xui_inbounds.write(client, item, store, "run-1", lambda: None,
                        rng=random.Random(seed))  # fmt: skip
 
 
@@ -265,10 +267,9 @@ def test_write_read_back_and_write_again_changes_nothing(tmp_path, version):
     fp = change("xui.fingerprint", ["inbound-443", "inbound-2083"])
     write(client, fp, tmp_path)
     assert xui_inbounds.matches(client, fp)
-    assert panel.link(1)["fp"] == xui_inbounds.fingerprint_for(XUI_IP, "inbound-443")
-    assert panel.link(4)["fp"] == xui_inbounds.fingerprint_for(XUI_IP, "inbound-2083")
+    assert panel.link(1)["fp"] == FIREFOX and panel.link(4)["fp"] == FIREFOX  # K52
     assert panel.stream(1)["realitySettings"]["privateKey"] == "DEMO_KEY_XUI"
-    assert set(fp["details"]["written"].values()) <= set(FINGERPRINTS)
+    assert set(fp["details"]["written"].values()) == {FIREFOX}
     assert private(fp["before"]), "the old streams hold the Reality key: 0600"
     assert "DEMO_KEY_XUI" in open(fp["before"], encoding="utf-8").read()
     assert "DEMO_KEY_XUI" not in json.dumps(fp["details"])
@@ -355,21 +356,6 @@ def test_generated_padding_is_always_in_range(seed):
     check_stream(xui_inbounds.with_value(xui_inbounds.PADDING, xhttp_settings(), fields))
 
 
-ADDRESSES = st.sampled_from(["203.0.113.50", "198.51.100.7", "192.0.2.1"])
-TAGS = st.from_regex(r"inbound-[0-9]{2,5}(-[a-z]{2,5})?", fullmatch=True)
-
-
-@given(ADDRESSES, TAGS)
-def test_an_inbound_gets_the_same_fingerprint_every_time(address, tag):
-    first = xui_inbounds.fingerprint_for(address, tag)
-    assert first in FINGERPRINTS and first == xui_inbounds.fingerprint_for(address, tag)
-
-
-def test_one_tag_on_many_servers_gets_both_fingerprints():
-    servers = [f"203.0.113.{i}" for i in range(1, 40)]
-    assert {xui_inbounds.fingerprint_for(s, "inbound-443") for s in servers} == set(FINGERPRINTS)
-
-
 SETTINGS = st.one_of(st.none(), st.fixed_dictionaries({}, optional={
     "fingerprint": st.sampled_from(["", "chrome", "ios"]),
     "publicKey": st.just("DEMO_PUBLIC")}))  # fmt: skip
@@ -391,7 +377,7 @@ PADDING_VALUES = st.fixed_dictionaries({}, optional={
     "path": st.just("/x"), "mode": st.sampled_from(["auto", "packet-up"])})  # fmt: skip
 
 
-@given(secured_streams(), st.sampled_from(FINGERPRINTS))
+@given(secured_streams(), st.sampled_from(["firefox", "chrome", "safari"]))
 def test_the_fingerprint_goes_back_exactly(stream, fp):
     written = xui_inbounds.with_value(xui_inbounds.FINGERPRINT, stream, fp)
     assert xui_inbounds.part(xui_inbounds.FINGERPRINT, written) == fp
@@ -459,8 +445,7 @@ def test_marked_in_the_plan_the_fingerprint_reaches_every_link():
     assert any(t("fix.padding.warning")[:60] in flat(f) for f in term.frames
                if t("consent.title") in f), "the consent says it"  # fmt: skip
     panel = app.env.xui_transport
-    assert panel.link(1)["fp"] == xui_inbounds.fingerprint_for(XUI_IP, "inbound-443")
-    assert panel.link(XHTTP)["fp"] == xui_inbounds.fingerprint_for(XUI_IP, XHTTP_TAG)
+    assert panel.link(1)["fp"] == FIREFOX and panel.link(XHTTP)["fp"] == FIREFOX
     run = last_run(app)
     fp = change_of(run, "xui.fingerprint")
     assert fp["state"] == "applied" and set(fp["details"]["written"]) == {"1", str(XHTTP)}
@@ -542,7 +527,7 @@ def test_an_older_panel_gets_the_fingerprint_and_leaves_the_padding_to_the_perso
     app.env.host.on([XUI_BIN, "-v"], CommandResult(0, "2.6.7\n"))
     before = copy.deepcopy(panel.stream(XHTTP))
     assert app.run("fix") == EXIT_OK
-    assert panel.link(XHTTP)["fp"] in FINGERPRINTS, "v2 links carry the fingerprint"
+    assert panel.link(XHTTP)["fp"] == FIREFOX, "v2 links carry the fingerprint"
     assert padding(panel.stream(XHTTP)) == padding(before)
     pad = next(f for f in last_run(app)["findings"] if f["checkId"] == "xui.padding")
     assert (pad["fixId"], pad["evidence"]["version"]) == (None, "2")
@@ -563,7 +548,7 @@ def test_reality_rollback_after_finalize_does_not_ask_about_the_fingerprint():
     before = copy.deepcopy(panel.stream(1))
     assert app.run("fix") == EXIT_OK
     assert change_of(last_run(app), "xui.reality")["state"] == "applied"
-    assert panel.link(1)["fp"] in FINGERPRINTS
+    assert panel.link(1)["fp"] == FIREFOX
     app.env.clock.advance(timedelta(hours=25).total_seconds())
     app.env.terminal.feed(*LOGIN, "enter", "x")
     assert app.run("finalize") == EXIT_OK

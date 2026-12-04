@@ -11,7 +11,15 @@ from rich.text import Text
 from kerberos.checks import spec
 from kerberos.copy import TEXT, t
 from kerberos.fixes.model import TOPICS, Finding
-from kerberos.report.areas import area_of, area_order, area_title, check_short, joined, where
+from kerberos.report.areas import (
+    EVIDENCE_VARIANTS,
+    area_of,
+    area_order,
+    area_title,
+    check_short,
+    joined,
+    where,
+)
 from kerberos.state import reserve_address
 from kerberos.ui.palette import SYMBOL_RISK, risk_style
 from kerberos.ui.widgets import Block, BlockRow, Column
@@ -37,8 +45,11 @@ def evidence_value(key: str, value) -> str:
 
 
 def variant(key: str, evidence: dict) -> str:
-    """K50: foreign names next to the own domain have words of their own (`<key>.foreign`)."""
-    return f"{key}.foreign" if evidence.get("foreign") and f"{key}.foreign" in TEXT else key
+    """Words of their own for a flag of the evidence (`<key>.foreign` K50, `.chrome` K52)."""
+    for flag in EVIDENCE_VARIANTS:
+        if evidence.get(flag) and f"{key}.{flag}" in TEXT:
+            return f"{key}.{flag}"
+    return key
 
 
 def fill(key: str, evidence: dict) -> str:
@@ -274,7 +285,8 @@ def report_blocks(findings: list[Finding], node_names: dict,
                 names, rest = row_where(members, node_names)
                 nodes += names
                 others += rest
-            found = [check_short(m[0]["checkId"], _title(m, mask)) for m in members_list]
+            found = [check_short(m[0]["checkId"], _title(m, mask), row_evidence(m))
+                     for m in members_list]  # fmt: skip
             shorts = joined(found, 3)
             details = []
             for members in members_list:

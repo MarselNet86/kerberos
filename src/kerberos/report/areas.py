@@ -102,9 +102,17 @@ def fix_short(fix_id: str, params: Optional[dict] = None) -> str:
     return TEXT[key] if key in TEXT else fix_id
 
 
-def check_short(check_id: str, title: str = "") -> str:
+# Flags of a finding's evidence that pick words of their own (`<key>.<flag>`): foreign
+# names next to the own domain (K50), Chrome's fingerprint (K52).
+EVIDENCE_VARIANTS = ("foreign", "chrome")
+
+
+def check_short(check_id: str, title: str = "", evidence: Optional[dict] = None) -> str:
     """What is wrong in a few words (check.<id>.short); the title as the fallback."""
     key = f"check.{check_id}.short"
+    for flag in EVIDENCE_VARIANTS:
+        if (evidence or {}).get(flag) and f"{key}.{flag}" in TEXT:
+            return TEXT[f"{key}.{flag}"]
     if key in TEXT:
         return TEXT[key]
     return title[:1].lower() + title[1:] if title else check_id

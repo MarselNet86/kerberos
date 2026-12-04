@@ -111,6 +111,9 @@ OWNER_MARKS = {"xui.panel_hide", "xui.xray_template", "xui.sub_names"}
 OWN_CONFIG_CHECKS = {"sub.ipcheck", "xui.sub_ipcheck"}
 # K34: fixes of 3x-ui inbounds; the plan item names them by tag, as the finding does.
 XUI_INBOUND_FIXES = {"xui.fingerprint", "xui.padding"}
+# K52: a fingerprint of Chrome's becomes firefox, marked whatever the risk (owner, 04.12);
+# a host or inbound with none keeps the default of its low risk.
+FINGERPRINT_FIXES = {"host.fingerprint", "xui.fingerprint"}
 ACCESS_FIXES = {"ssh.key_only", "ssh.port", "hostkeys.regenerate", "ssh.panel_only"}
 RISK_RANK = {"high": 0, "medium": 1, "low": 2, "info": 3}
 
@@ -309,6 +312,7 @@ def build_plan(
                 item.risk in ("high", "medium")
                 or item.fix_id in OWNER_MARKS
                 or bool(OWN_CONFIG_CHECKS & set(item.checks))
+                or (item.fix_id in FINGERPRINT_FIXES and bool(item.params.get("chrome")))
             )
             and item.fix_id not in ("watch.install", *PERSON_MARKS, *NEEDS_INPUT)
         )
@@ -385,12 +389,16 @@ def panel_item(items: dict, finding: Finding, data: CheckInput) -> None:
             item.params = {"node": ref, "inbounds": []}
         if kind == "host":
             item.params = {"host": ref, "remark": finding["evidence"].get("host", "")}
+            if finding["evidence"].get("chrome"):
+                item.params["chrome"] = True
         if kind == "template":
             hosts, paired = template_hosts(data, ref)
             item.params = {"template": ref, "name": finding["evidence"].get("template", ""),
                            "hosts": hosts, "paired": paired}  # fmt: skip
         if finding["fixId"] in XUI_INBOUND_FIXES:
             item.params = {"inbounds": list(finding["evidence"].get("inbounds") or [])}
+            if finding["evidence"].get("chrome"):
+                item.params["chrome"] = True
         items[key] = item
     elif RISK_RANK[finding["risk"]] < RISK_RANK[item.risk]:
         item.risk = finding["risk"]

@@ -1058,6 +1058,9 @@ def xhttp_extra_outer(data: CheckInput) -> list[Finding]:
 
 @check("host.fingerprint", "dpi", "low", "host.fingerprint", "fix", panels=REMNAWAVE)
 def host_fingerprint(data: CheckInput) -> list[Finding]:
+    """A host with no uTLS fingerprint, or with Chrome's (K52): firefox is what it gets."""
+    from kerberos.fixes.hosts import wants_firefox
+
     result = []
     seen = set()
     for item in data.nodes:
@@ -1065,8 +1068,11 @@ def host_fingerprint(data: CheckInput) -> list[Finding]:
             if host.is_disabled or host.uuid in seen:
                 continue
             seen.add(host.uuid)
-            result.append(finding("host.fingerprint", host_target(host), bool(host.fingerprint),
-                                  {"host": host.remark}))  # fmt: skip
+            evidence = {"host": host.remark}
+            if host.fingerprint and wants_firefox(host.fingerprint):
+                evidence["chrome"] = True  # K52: words of its own, the row marked
+            result.append(finding("host.fingerprint", host_target(host),
+                                  not wants_firefox(host.fingerprint), evidence))  # fmt: skip
     return result
 
 
@@ -1077,20 +1083,33 @@ def xui_running(data: CheckInput) -> list[dict]:
 
 @check("xui.fingerprint", "dpi", "low", "xui.fingerprint", "fix", panels=("3x-ui",))
 def xui_fingerprint(data: CheckInput) -> list[Finding]:
-    """K34: links of 3x-ui inbounds with Reality or TLS and no browser's fingerprint (§7.6)."""
-    from kerberos.panel.xui_model import needs_fingerprint, shows_fingerprint
+    """K34: links of 3x-ui inbounds with Reality or TLS and no browser's fingerprint (§7.6);
+    K52: or with Chrome's, which becomes firefox, and so on the reserve of the balancer too:
+    its links and its config in Happ come from this panel as well."""
+    from kerberos.fixes.hosts import wants_firefox
+    from kerberos.panel.xui_model import link_fingerprint, needs_fingerprint, shows_fingerprint
 
-    shown, missing = False, []
+    shown, missing, chrome = False, [], False
     for inbound in xui_running(data):
         args = (str(inbound.get("protocol") or ""), str(inbound.get("listen") or ""),
                 stream(inbound))  # fmt: skip
         shown = shown or shows_fingerprint(*args)
         if needs_fingerprint(*args):
             missing.append(inbound.get("tag"))
+            chrome = chrome or bool(link_fingerprint(args[2]))
+    for site in ((data.snapshot.panel_info or {}).get("reserve") or {}).get("sites") or []:
+        if "fingerprint" not in site:
+            continue
+        shown = True
+        if wants_firefox(site["fingerprint"]):
+            missing.append(site["tag"])
+            chrome = chrome or bool(site["fingerprint"])
     if not shown:
         return []
-    return [finding("xui.fingerprint", "panel", not missing,
-                    {"inbounds": missing} if missing else {})]  # fmt: skip
+    evidence = {"inbounds": missing} if missing else {}
+    if chrome:
+        evidence["chrome"] = True
+    return [finding("xui.fingerprint", "panel", not missing, evidence)]
 
 
 @check("xui.padding", "dpi", "medium", "xui.padding", "fix", panels=("3x-ui",))
