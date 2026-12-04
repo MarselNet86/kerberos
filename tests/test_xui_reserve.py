@@ -13,7 +13,7 @@ from kerberos.checks import spec
 from kerberos.copy import t
 from kerberos.demo.xui import reality_stream
 from kerberos.fixes import subscription, xui_reserve
-from kerberos.fixes.xui_routing import json_rules
+from kerberos.fixes.xui_routing import dns_text, full_json_rules
 from kerberos.flow import EXIT_OK
 from kerberos.panel.discover import XUI_DB
 from kerberos.panel.fake import ContractError
@@ -148,25 +148,35 @@ PROBE = {"interval": "75s", "destination": subscription.PROBE_URLS[1]}
 
 def test_settings_turn_json_on_for_happ_with_the_probe_and_the_rules():
     view = {"subJsonEnable": False, "subJsonAutoDetect": False, "subJsonUserAgentRegex": "",
-            "subJsonObservatory": "", "subJsonRules": "", "subJsonRoutingRules": ""}  # fmt: skip
-    changes = xui_reserve.wanted_settings(view, PROBE)
+            "subJsonObservatory": "", "subJsonRules": "", "subJsonRoutingRules": "",
+            "subJsonDns": ""}  # fmt: skip
+    domains = ["vpn.example.com", "spare.example.net"]
+    changes = xui_reserve.wanted_settings(view, PROBE, domains)
     assert changes["subJsonEnable"] is True and changes["subJsonAutoDetect"] is True
     assert changes["subJsonUserAgentRegex"] == xui_reserve.HAPP_REGEX
     # K47: the interval and the address of this panel, the rest as the owner's SE-auto
     assert json.loads(changes["subJsonObservatory"]) == {
         "destination": PROBE["destination"], "interval": "75s", "sampling": 1,
         "timeout": "10s", "httpMethod": "HEAD"}  # fmt: skip
-    assert json.loads(changes["subJsonRules"]) == json_rules()
+    # K49: the full rules and the DNS of the template, with the own domains of both servers
+    assert json.loads(changes["subJsonRules"]) == full_json_rules(domains)
+    assert changes["subJsonDns"] == dns_text(domains)
     done = {**view, **changes}
-    assert xui_reserve.wanted_settings(done, PROBE) == {}, "a second write changes nothing"
+    assert xui_reserve.wanted_settings(done, PROBE, domains) == {}, "a second write: nothing"
+    no_dns = {k: v for k, v in view.items() if k != "subJsonDns"}
+    assert "subJsonDns" not in xui_reserve.wanted_settings(no_dns, PROBE), "before v3.8"
 
 
 def test_what_the_person_set_stays():
     view = {"subJsonEnable": True, "subJsonAutoDetect": True,
             "subJsonUserAgentRegex": "v2rayNG", "subJsonObservatory": '{"interval":"2m"}',
-            "subJsonRules": "", "subJsonRoutingRules": "happ://routing/onadd/e30="}  # fmt: skip
+            "subJsonRules": "", "subJsonRoutingRules": "happ://routing/onadd/e30=",
+            "subJsonDns": ""}  # fmt: skip
     changes = xui_reserve.wanted_settings(view, PROBE)
-    assert changes == {"subJsonUserAgentRegex": r"(?:v2rayNG)|(?i:\bhapp\b)"}
+    assert changes == {"subJsonUserAgentRegex": r"(?:v2rayNG)|(?i:\bhapp\b)"}, "no rules or DNS"
+    mine = '{"servers":["https://dns.example.net/dns-query"]}'
+    view.update(subJsonRoutingRules="", subJsonDns=mine)
+    assert "subJsonDns" not in xui_reserve.wanted_settings(view, PROBE), "their DNS stays"
     joined = changes["subJsonUserAgentRegex"]
     assert xui_reserve.matches_happ(joined) and __import__("re").search(joined, "v2rayNG/1.9")
 
@@ -225,7 +235,9 @@ def test_one_button_with_a_reserve_and_rollback_takes_only_its_own():
     docs = panel.json_sub("sub-1", HAPP)
     auto = next(d for d in docs if d["remarks"] == xui_reserve.REMARK)
     balancer = auto["routing"]["balancers"][0]
-    members = [o["settings"]["address"] for o in auto["outbounds"]]
+    # K49: the outbounds of the client template of 3x-ui (`direct`, `block`) come after them
+    members = [o["settings"]["address"] for o in auto["outbounds"]
+               if o["tag"] not in ("direct", "block")]  # fmt: skip
     assert members == ["server", NODE["address"]], "the main first, the reserve after"
     assert balancer["fallbackTag"] == auto["outbounds"][0]["tag"]
     assert auto["burstObservatory"]["pingConfig"]["destination"] in subscription.PROBE_URLS

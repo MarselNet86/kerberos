@@ -9,7 +9,7 @@ is attached to the main inbound and to the reserve's, so both reach the same sub
 
 KERBEROS attaches the clients of the main inbounds to the reserve inbound, makes the JSON
 subscription what Happ gets on the plain URL (the auto-detection with a regex that matches
-Happ, with the probe of this panel, K26, and the rules of the KERBEROS profile, K35), and adds
+Happ, with the probe of this panel, K26, and the full rules and DNS of KERBEROS, K49), and adds
 the balancer «🔄 Авто» (K48; «KERBEROS авто» before): leastLoad with the reserve weighing
 more, so the main goes first and the reserve takes over when the probe of the main fails (a
 lower weight is picked more often: 3x-ui's own help, `weightsHelp`). Before v3.8 the panel
@@ -37,12 +37,13 @@ import hashlib
 import json
 import re
 import secrets
+from collections.abc import Sequence
 from typing import Any, Callable, Optional
 
 from kerberos.copy import t
 from kerberos.fixes.panel_changes import diff_text, load_snapshot
 from kerberos.fixes.xui_names import reserve_name
-from kerberos.fixes.xui_routing import json_rules, parse_json_rules
+from kerberos.fixes.xui_routing import merged_rules, parse_json_rules, wanted_dns
 from kerberos.fixes.xui_subscription import norm, same, truthy
 
 FIX = "xui.reserve"
@@ -66,7 +67,8 @@ REALITY_SITES = ("www.microsoft.com", "www.apple.com", "www.nvidia.com", "www.am
                  "www.samsung.com")  # fmt: skip
 RESERVE_REMARK = t("names.reserve")  # K48 names it by its country after the balancer
 SETTING_KEYS = ("subJsonEnable", "subJsonAutoDetect", "subJsonUserAgentRegex",
-                "subJsonObservatory", "subJsonRules", "subJsonRoutingRules")  # fmt: skip
+                "subJsonObservatory", "subJsonRules", "subJsonRoutingRules",
+                "subJsonDns")  # fmt: skip
 
 
 def kind(item: dict) -> tuple:
@@ -197,10 +199,11 @@ def matches_happ(regex: str) -> bool:
         return False
 
 
-def wanted_settings(view: dict, probe: dict) -> dict:
+def wanted_settings(view: dict, probe: dict, domains: Sequence[str] = ()) -> dict:
     """What the settings get; what the person set of their own stays: a regex is joined,
-    their probe, their template of names and their JSON routing profile are kept. The
-    probe and the template of names are K47's (xui_names)."""
+    their probe, their template of names, their JSON routing profile and their DNS are kept.
+    The probe and the template of names are K47's (xui_names); the rules and the DNS are the
+    full ones of K49, with the own domains `domains` of this server and its reserve."""
     from kerberos.fixes import xui_names
 
     changes: dict = {}
@@ -214,12 +217,18 @@ def wanted_settings(view: dict, probe: dict) -> dict:
     elif not matches_happ(regex):
         changes["subJsonUserAgentRegex"] = f"(?:{regex})|(?i:\\bhapp\\b)"
     changes.update(xui_names.settings_changes(view, probe))
-    if not str(view.get("subJsonRoutingRules") or "").strip() and "subJsonRules" in view:
+    if str(view.get("subJsonRoutingRules") or "").strip():
+        return changes  # the person's JSON routing profile: 3x-ui takes neither rules nor DNS
+    if "subJsonRules" in view:
         rules = parse_json_rules(str(view.get("subJsonRules") or ""))
         if rules is not None:
-            new = rules + [r for r in json_rules() if r not in rules]
+            new = merged_rules(rules, domains)
             if new != rules:
                 changes["subJsonRules"] = json.dumps(new, ensure_ascii=False)
+    if "subJsonDns" in view:  # v3.8+
+        dns = wanted_dns(str(view.get("subJsonDns") or ""), domains)
+        if dns is not None and dns != str(view.get("subJsonDns") or "").strip():
+            changes["subJsonDns"] = dns
     return changes
 
 
@@ -430,11 +439,12 @@ def create_inbound(client: Any, change: dict, save: Callable[[], None], view: di
 def write(client: Any, change: dict, save: Callable[[], None],
           keep: Callable[[str, Any], str], probe: dict, token: Optional[str] = None,
           codes: Optional[Callable[[list[str]], dict]] = None,
-          named: Optional[dict] = None) -> Optional[str]:  # fmt: skip
+          named: Optional[dict] = None,
+          domains: Sequence[str] = ()) -> Optional[str]:  # fmt: skip
     """Clients, settings, balancer, each journalled before it is written: a write cut short
     is undone from what the journal holds. None: written; else why nothing (more) was.
     `codes`: the countries of servers by their addresses (whois, K48); `named`: the names
-    KERBEROS gave before."""
+    KERBEROS gave before; `domains`: the own domains of this server and its reserve (K49)."""
     from kerberos.panel.xui import SettingsTooOld
 
     params = change["params"]
@@ -468,7 +478,7 @@ def write(client: Any, change: dict, save: Callable[[], None],
     save()
     if emails:
         client.bulk_attach(emails, [reserve])
-    changes = wanted_settings(view, probe)
+    changes = wanted_settings(view, probe, domains)
     old = {key: view.get(key) for key in changes}
     details["old"], details["written"] = old, changes
     details["before"] = keep("settings", old)

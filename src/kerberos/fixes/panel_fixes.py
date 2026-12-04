@@ -93,6 +93,20 @@ class PanelFixes:
                 domains.append(change["params"].get("domain", ""))
         return [d for d in dict.fromkeys(domains) if d]
 
+    def xui_domains(self) -> list[str]:
+        """K49: the own domains of a 3x-ui server for the full config of its subscription:
+        those of the fleet (this server, «Свой домен» already done), those «Свой домен» of
+        this run is still to write (the main server and the reserve), and the own domain of
+        each reserve whose Reality stands on the site of KERBEROS (§7.6 «JSON-подписка»)."""
+        from kerberos.fixes import xui_routing
+
+        domains = self.fleet_domains()
+        for other in self.engine.queue[self.engine.index :]:
+            if other.fix_id == "self_steal" and other.params.get("domain"):
+                domains.append(other.params["domain"])
+        domains += xui_routing.reserve_domains(self.session.snapshot.panel_info or {})
+        return [d for d in dict.fromkeys(str(d).lower().rstrip(".") for d in domains) if d]
+
     def templates(self) -> dict:
         """{"reserve": uuid, "single": uuid}, created or brought up to date once per run."""
         if self._templates is not None:
@@ -297,7 +311,8 @@ class PanelFixes:
         change = self.change(item.fix_id, item.target, {})
         name = f"xui-subscription-{change['changeId'][:8]}"
         refusal = xui_subscription.write(self.client, change, self.engine.save,
-                                         lambda old: self.snapshot(change, name, old))  # fmt: skip
+                                         lambda old: self.snapshot(change, name, old),
+                                         self.xui_domains())  # fmt: skip
         if refusal:
             raise Refused(refusal)
         return change
@@ -442,7 +457,8 @@ class PanelFixes:
                 raise Refused(refusal)
         refusal = xui_reserve.write(self.client, change, self.engine.save, keep,
                                     subscription.new_probe(rng), token, self.server_countries,
-                                    self.client.marks().get("named") or {})  # fmt: skip
+                                    self.client.marks().get("named") or {},
+                                    self.xui_domains())  # fmt: skip
         if refusal:
             raise Refused(refusal)
         return change

@@ -995,6 +995,8 @@ def plan_details(app: App, session: Session, item: PlanItem) -> RenderableType:
             if renewals:
                 lines.append(Text(t("plan.renewals", names=renewals_text(app, renewals)),
                                   style="muted"))  # fmt: skip
+        if item.fix_id == "xui.sub_routing" and item.params.get("short"):
+            lines.append(Text(t(item.params["short"]), style="muted"))  # K49: why short
         warning = warning_of(item, session.snapshot.kind)
         if warning:
             lines.append(Text(t("plan.details.warning", text=warning), style="muted"))

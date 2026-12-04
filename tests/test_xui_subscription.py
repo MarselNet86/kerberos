@@ -24,7 +24,8 @@ from kerberos.panel.xui_fake import FakeXui
 from kerberos.screens.fix import warning_of
 
 HAPP = "Happ/3.0.0"
-LINK = xui_routing.routing_link()
+LINK = xui_routing.routing_link()  # K49: the short profile, the line to paste
+FULL = xui_routing.written_link()  # K49: the full profile, without own domains
 FIXES = ("xui.sub_routing", "xui.ping_type")
 
 
@@ -54,6 +55,11 @@ def settings_panel(release=(3, 12), **settings):
                       "twoFactorToken": "", **settings}  # fmt: skip
     panel.start_sub()  # the panel started with these settings
     return panel
+
+
+def full(link) -> bool:
+    """K49: a link of the full profile «KERBEROS ROUTING», whatever own domains it holds."""
+    return xui_routing.is_full_profile(xui_routing.parse_routing(link or ""))
 
 
 def table(app):
@@ -205,7 +211,7 @@ def test_routing_off_marks_both():
 def test_the_persons_own_profile_is_theirs_to_replace():
     items = planned({"subRoutingRules": own_link()})
     routing_item, ping = items["xui.sub_routing"], items["xui.ping_type"]
-    assert routing_item.params == {"own": True} and not routing_item.selected
+    assert routing_item.params == {"own": True, "short": None} and not routing_item.selected
     assert ping.blocked == "xui_routing_off" and not ping.selected
     assert warning_of(routing_item, "3x-ui") == t("fix.xui_routing.warning.own")
     routing_item.selected = True  # the person marks it in S7
@@ -228,8 +234,10 @@ def test_one_button_turns_the_routing_and_the_ping_type_on():
     panel = app.env.xui_transport
     panel.start_sub()
     assert app.run("fix") == EXIT_OK
-    assert panel.sub_headers(HAPP) == {"Routing-Enable": "true", "Routing": LINK,
-                                       "Ping-Type": "proxy-head"}  # fmt: skip
+    headers = panel.sub_headers(HAPP)
+    assert set(headers) == {"Routing-Enable", "Routing", "Ping-Type"}
+    assert headers["Routing-Enable"] == "true" and headers["Ping-Type"] == "proxy-head"
+    assert full(headers["Routing"]), "K49: the full profile, with the server's own domains"
     assert panel.restarts >= 2
     done = {c["fixId"]: c for c in changes_of(app, *FIXES)}
     assert {c["state"] for c in done.values()} == {"applied"}
@@ -252,7 +260,8 @@ def test_incy_gets_the_same_line_when_it_has_none():
     app, _term = xui_fix(TO_START + GO + PANEL + ["enter"])
     assert app.run("fix") == EXIT_OK
     assert kept(app)["subIncyEnableRouting"] == "true"
-    assert kept(app)["subIncyRoutingRules"] == LINK
+    assert kept(app)["subIncyRoutingRules"] == kept(app)["subRoutingRules"]
+    assert full(kept(app)["subIncyRoutingRules"])
 
 
 def test_incy_of_the_person_stays():
@@ -260,7 +269,7 @@ def test_incy_of_the_person_stays():
     table(app)["subIncyRoutingRules"] = "incy://routing/mine"
     assert app.run("fix") == EXIT_OK
     assert kept(app)["subIncyRoutingRules"] == "incy://routing/mine"
-    assert kept(app)["subRoutingRules"] == LINK
+    assert full(kept(app)["subRoutingRules"])
 
 
 def test_check_reads_the_settings_and_changes_nothing():
@@ -305,7 +314,7 @@ def test_s7_marks_the_own_profile_with_its_warning_and_rollback_returns_it():
     table(app).update(subRoutingRules=mine)  # switched off, with a profile of their own
     assert app.run("fix") == EXIT_OK
     assert seen(term, t("fix.xui_routing.warning.own")[:50])
-    assert kept(app)["subRoutingRules"] == LINK and kept(app)["subEnableRouting"] == "true"
+    assert full(kept(app)["subRoutingRules"]) and kept(app)["subEnableRouting"] == "true"
     assert changes_of(app, "xui.ping_type")[0]["state"] == "applied"
     app.env.terminal.feed(*ROLLBACK)
     assert app.run("rollback") == EXIT_OK
