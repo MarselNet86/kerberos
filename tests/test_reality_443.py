@@ -1,6 +1,7 @@
 """K46: Reality of 3x-ui on port 443 (tech.md §7.6 «Reality на 443»): a browser asks the
 site of «Свой домен» on 443, so the inbound KERBEROS makes for a reserve takes 443, and a
-Reality in place moves there when nothing holds 443 on its server."""
+Reality in place moves there when nothing holds 443 on its server. K55: the person's own
+inbound moves by default too, so «Старт» Enter puts it on 443."""
 
 from test_one_button import GO, OUT, PANEL
 from test_reserve_domain import AGAIN, UUID, reserve_commands, reserve_inbound
@@ -9,7 +10,6 @@ from test_xui_flow import ROLLBACK, last_run, xui_app
 
 from kerberos.copy import t
 from kerberos.demo.xui import RESERVE_IP
-from kerberos.fixes import plan as plan_module
 from kerberos.flow import EXIT_OK, EXIT_PARTIAL
 
 SECOND = AGAIN + ["esc"] + GO + OUT  # no domain for the main; the reserve has its own (K50)
@@ -117,13 +117,13 @@ def test_another_inbound_on_443_of_that_node_means_no_finding():
     assert not row(app)
 
 
-def test_the_persons_own_reserve_inbound_is_not_marked():
+def test_the_persons_own_reserve_inbound_is_marked_too():
     app, _term = first_run()
     reserve_on(app, 8443, remark="my reserve")
     app.env.terminal.feed(*(TO_START + ["q", "enter"]))
     app.run("fix")
     [plan_row] = row(app)
-    assert not plan_row.selected and plan_row.blocked is None
+    assert plan_row.selected and plan_row.blocked is None  # K55: before, the person marked it
     assert not plan_row.params["made"]
 
 
@@ -143,34 +143,45 @@ def main_on(app, port):
     return main
 
 
-def test_the_main_is_found_and_waits_for_the_person():
+def test_the_main_is_found_and_marked():
     app, term = xui_app(XUI_TO_START + ["q", "enter"])
     main = main_on(app, 8443)
     app.run("fix")
     [plan_row] = row(app)
     assert plan_row.target == "node:local" and plan_row.params["inbounds"] == [main["id"]]
-    assert not plan_row.selected, "links of the person's clients change port"
+    assert plan_row.selected, "K55: the site of «Свой домен» is found on 443 only"
     found = [f for f in last_run(app)["findings"] if f["checkId"] == "xui.reality_port"]
     assert found and not found[0]["ok"] and found[0]["evidence"]["port"] == 8443
 
 
-def test_the_main_moves_when_marked(monkeypatch):
-    original = plan_module.port_plan
-
-    def marked(items, findings, data):
-        original(items, findings, data)
-        for item in items.values():
-            if item.fix_id == "xui.reality_port":
-                item.selected = True
-
-    monkeypatch.setattr(plan_module, "port_plan", marked)
+def test_start_enter_moves_the_main_to_443():
     app, term = xui_app(XUI_TO_START + GO + PANEL + OUT)
     main = main_on(app, 8443)
     assert app.run("fix") == EXIT_OK
     assert main["port"] == 443
+    assert app.env.xui_transport.port_moves == [(main["id"], 8443, 443)]
     [change] = port_change(app)
     assert change["state"] == "applied" and change["target"] == "node:local"
+    assert change["details"]["inbounds"] == {str(main["id"]): 8443}
     assert t("fix.xui_port.warning", address=app.session.snapshot.nodes[0].address)[:30]
+
+
+def test_a_second_run_plans_nothing_and_rollback_returns_the_port():
+    app, _term = xui_app(XUI_TO_START + GO + PANEL + OUT)
+    main = main_on(app, 8443)
+    assert app.run("fix") == EXIT_OK and main["port"] == 443
+    facts = app.env.transport.nodes[THIS].state["facts"]
+    xray = {"proto": "tcp", "address": "0.0.0.0", "port": 443, "process": "xray-linux-amd64",
+            "docker": False, "firewalled": False}  # fmt: skip
+    facts["listening"].append(xray)  # Xray answers on 443 now
+    app.env.terminal.feed(*XUI_TO_START, "q", "enter")
+    app.run("fix")
+    assert app.env.terminal.remaining == []
+    assert not row(app), "443 is Reality's already"
+    app.env.terminal.feed(*ROLLBACK)
+    app.run("rollback")
+    assert app.env.terminal.remaining == []
+    assert main["port"] == 8443
 
 
 def test_ufw_on_this_server_blocks_the_row():

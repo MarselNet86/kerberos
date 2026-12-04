@@ -18,7 +18,8 @@ PORT = 8443
 
 
 def reality_on(app, port=PORT, listen=""):
-    """The demo's Reality inbound moved to `port`; the outside answers there, not on 443."""
+    """The demo's Reality inbound moved to `port`; the outside answers where the inbound
+    stands, not on 443, until K55 moves it back to 443."""
     inbound = next(i for i in app.env.xui_transport.inbounds if i["id"] == 1)
     inbound["port"], inbound["listen"] = port, listen
     node = app.env.transport.nodes["127.0.0.1"]
@@ -29,14 +30,15 @@ def reality_on(app, port=PORT, listen=""):
     tls, http = prober.tls_names, prober.http
 
     def tls_names(ip, at=443, sni=None):
-        if ip == XUI_IP and at == port:
+        if ip == XUI_IP and at == inbound["port"]:
             return tls(ip, 443, sni)
         if ip == XUI_IP and at == 443:
             return TlsResult(False, [], "ConnectionRefusedError")
         return tls(ip, at, sni)
 
     def pages(ip, at, host, path="/", **kwargs):
-        return http(ip, 443 if (ip == XUI_IP and at == port) else at, host, path, **kwargs)
+        moved = ip == XUI_IP and at == inbound["port"]
+        return http(ip, 443 if moved else at, host, path, **kwargs)
 
     prober.tls_names, prober.http = tls_names, pages
 
@@ -49,6 +51,9 @@ def test_own_domain_is_checked_on_the_port_of_reality():
     assert steal["state"] == "applied" and steal["error"] is None
     assert seen(term, f"{XUI_IP}:{PORT}")
     assert f"port={PORT}" in kerberos_log(app)
+    # K55: after the check on its own port, Reality moves to the free 443 by default
+    moved = next(c for c in app.session.data["run"]["changes"] if c["fixId"] == "xui.reality_port")
+    assert moved["state"] == "applied" and moved["details"]["inbounds"] == {"1": PORT}
 
 
 def test_the_check_reads_the_site_on_that_port():

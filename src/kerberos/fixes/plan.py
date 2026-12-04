@@ -338,10 +338,10 @@ def reserve_plan(items: dict, data: CheckInput) -> None:
 
 
 def port_plan(items: dict, findings: list[Finding], data: CheckInput) -> None:
-    """K46: a row a server. An inbound KERBEROS made for a reserve moves by default: only
-    the balancer of KERBEROS uses it. The person's own moves when they mark it: links of
-    their clients change port. With ufw on this server the port would stay shut to the
-    clients, and from here nobody can tell."""
+    """K46: a row a server. K55: every row moves by default, the person's own inbound too
+    (owner, 04.12): the site of «Свой домен» is found on 443 only, and the links of the
+    clients get the new port with the next update of the subscription. With ufw on this
+    server the port would stay shut to the clients, and from here nobody can tell."""
     for item in items.values():
         if item.fix_id != "xui.reality_port":
             continue
@@ -356,7 +356,7 @@ def port_plan(items: dict, findings: list[Finding], data: CheckInput) -> None:
         facts = (node.facts or {}) if node is not None and not reserve_address(ref) else {}
         if (facts.get("firewall") or {}).get("ufw") == "active":
             item.blocked = "ufw_active"
-        item.selected = item.blocked is None and item.params["made"]
+        item.selected = item.blocked is None
 
 
 def own_names_plan(items: dict, findings: list[Finding]) -> None:
