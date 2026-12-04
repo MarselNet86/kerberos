@@ -27,3 +27,10 @@ def test_section_15_texts_are_verbatim():
     assert len(rows) >= 30
     for key, value in rows:
         assert TEXT.get(key) == value, key
+
+
+def test_texts_carry_no_country_flags():
+    """v61: a terminal shows a flag as two boxed letters («NL»); the names in Happ keep
+    theirs, the texts on screen go without."""
+    flag = re.compile("[\U0001f1e6-\U0001f1ff]{2}")
+    assert [key for key, text in TEXT.items() if flag.search(text)] == []
