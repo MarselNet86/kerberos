@@ -10,9 +10,10 @@ is attached to the main inbound and to the reserve's, so both reach the same sub
 KERBEROS attaches the clients of the main inbounds to the reserve inbound, makes the JSON
 subscription what Happ gets on the plain URL (the auto-detection with a regex that matches
 Happ, with the probe of this panel, K26, and the rules of the KERBEROS profile, K35), and adds
-the balancer «KERBEROS авто»: leastLoad with the reserve weighing more, so the main goes
-first and the reserve takes over when the probe of the main fails (a lower weight is picked
-more often: 3x-ui's own help, `weightsHelp`). Before v3.8 the panel keeps no weights.
+the balancer «🔄 Авто» (K48; «KERBEROS авто» before): leastLoad with the reserve weighing
+more, so the main goes first and the reserve takes over when the probe of the main fails (a
+lower weight is picked more often: 3x-ui's own help, `weightsHelp`). Before v3.8 the panel
+keeps no weights.
 
 The emails of the clients are the users' own: they live in a snapshot file (0600), never in
 run.json.
@@ -38,12 +39,14 @@ import re
 import secrets
 from typing import Any, Callable, Optional
 
+from kerberos.copy import t
 from kerberos.fixes.panel_changes import diff_text, load_snapshot
+from kerberos.fixes.xui_names import reserve_name
 from kerberos.fixes.xui_routing import json_rules, parse_json_rules
 from kerberos.fixes.xui_subscription import norm, same, truthy
 
 FIX = "xui.reserve"
-REMARK = "KERBEROS авто"
+REMARK = t("names.auto")  # K48; K47 called it «KERBEROS авто»
 STRATEGY = "leastLoad"
 RESERVE_WEIGHT = 100.0  # the main weighs 1 (no entry): picked first while its probe passes
 HAPP_REGEX = r"(?i)\bhapp\b"  # the matcher 3x-ui itself uses for Happ (internal/sub/happ.go)
@@ -61,7 +64,7 @@ ADD_TRIES, ADD_WAIT = 6, 5  # a panel just installed may still be starting
 NEW_ADOPT_TRIES = 3  # an existing 3x-ui's inbounds, before KERBEROS makes one
 REALITY_SITES = ("www.microsoft.com", "www.apple.com", "www.nvidia.com", "www.amd.com",
                  "www.samsung.com")  # fmt: skip
-RESERVE_REMARK = "KERBEROS резерв"
+RESERVE_REMARK = t("names.reserve")  # K48 names it by its country after the balancer
 SETTING_KEYS = ("subJsonEnable", "subJsonAutoDetect", "subJsonUserAgentRegex",
                 "subJsonObservatory", "subJsonRules", "subJsonRoutingRules")  # fmt: skip
 
@@ -110,17 +113,20 @@ def has_reserve(balancers: Optional[list[dict]], main_ids: list[int],
 
 
 def summary(inbounds: list[dict], node_inbounds: list[dict], nodes: list[dict],
-            balancers: Optional[list[dict]], writable: bool,
-            view: Optional[dict] = None) -> Optional[dict]:  # fmt: skip
+            balancers: Optional[list[dict]], writable: bool, view: Optional[dict] = None,
+            mark: Optional[dict] = None) -> Optional[dict]:  # fmt: skip
     """What the check and the plan need; None: no main inbound to stand in for. `view`: the
-    settings the API read (K47: the template of names and the probe), None: not read."""
+    settings the API read (K47: the template of names and the probe), None: not read;
+    `mark`: what the journal says KERBEROS made here (K48)."""
     from kerberos.fixes import xui_names
 
     main = mains(inbounds)
     if not main:
         return None
     return {
-        "names": xui_names.summary(inbounds, node_inbounds, balancers, view if writable else None),
+        "names": xui_names.summary(
+            inbounds, node_inbounds, nodes, balancers, view if writable else None, mark
+        ),
         "supported": balancers is not None,  # v3.7+
         "writable": writable and balancers is not None,
         "mains": [i["id"] for i in main],
@@ -160,7 +166,7 @@ def reserve_sites(main: list[dict], node_inbounds: list[dict], nodes: list[dict]
                       "address": node["address"], "target": target,
                       "names": [n for n in reality.get("serverNames") or [] if n],
                       "own": own_stub(target, node["address"]),
-                      "made": item.get("remark") == RESERVE_REMARK,
+                      "made": reserve_name(item.get("remark") or ""),
                       "busy443": holds_443(same, but=item["id"])})  # fmt: skip
     return found
 
@@ -422,10 +428,13 @@ def create_inbound(client: Any, change: dict, save: Callable[[], None], view: di
 
 
 def write(client: Any, change: dict, save: Callable[[], None],
-          keep: Callable[[str, Any], str], probe: dict,
-          token: Optional[str] = None) -> Optional[str]:  # fmt: skip
+          keep: Callable[[str, Any], str], probe: dict, token: Optional[str] = None,
+          codes: Optional[Callable[[list[str]], dict]] = None,
+          named: Optional[dict] = None) -> Optional[str]:  # fmt: skip
     """Clients, settings, balancer, each journalled before it is written: a write cut short
-    is undone from what the journal holds. None: written; else why nothing (more) was."""
+    is undone from what the journal holds. None: written; else why nothing (more) was.
+    `codes`: the countries of servers by their addresses (whois, K48); `named`: the names
+    KERBEROS gave before."""
     from kerberos.panel.xui import SettingsTooOld
 
     params = change["params"]
@@ -473,12 +482,12 @@ def write(client: Any, change: dict, save: Callable[[], None],
     row = client.create_balancer(fields)
     details["balancer"] = row["id"]
     save()
-    # K47: the main is «KERBEROS основной» in the subscription, next to the reserve and «авто»
+    # K48: the main and the reserve by their countries in the subscription, next to «Авто»
     from kerberos.fixes import xui_names
 
-    here = client.inbounds()
     details["names"] = {}
-    xui_names.put_names(client, details["names"], save, xui_names.renames(here, row), here)
+    xui_names.write_names(client, details["names"], save, row, codes or (lambda _a: {}),
+                          named or {})  # fmt: skip
     return None
 
 

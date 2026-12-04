@@ -4,7 +4,7 @@ and certificate there, and its Reality points at them through this panel."""
 
 from helpers import flat, seen, typed
 from test_one_button import CHOOSE, GO, LOGIN, OUT, PANEL, titled
-from test_reserve_server import NEW, change_of, reserve_node, server_app
+from test_reserve_server import FORM, NEW, WHOIS, change_of, reserve_node, server_app
 from test_xui_flow import ROLLBACK, last_run
 
 from kerberos.agent import AGENT_VERSION
@@ -16,7 +16,7 @@ from kerberos.nodes import fake_reserve
 from kerberos.panel.xui_fake import reaches_host
 from kerberos.screens.reserve_server import record_uuid
 
-TO_DOMAIN = NEW[:-1]  # up to the question of the reserve's domain
+TO_DOMAIN = FORM  # up to the question of the reserve's domain
 DOMAIN = "mp4.example.com"
 ASK = typed(DOMAIN) + ["enter"]  # the domain of the reserve, asked right after its key
 UUID = record_uuid(RESERVE_IP)
@@ -46,7 +46,7 @@ def steals(app):
 
 
 def test_the_reserve_is_asked_its_domain_and_gets_it():
-    app, term = domain_app(TO_DOMAIN + ASK + GO + PANEL + OUT)
+    app, term = domain_app(TO_DOMAIN + ASK + WHOIS + GO + PANEL + OUT)
     assert app.run("fix") == EXIT_OK
     assert seen(term, t("xui_reserve.domain.ask", address=RESERVE_IP)[:50])
     item, reality = reserve_inbound(app)
@@ -73,7 +73,7 @@ def test_esc_keeps_the_foreign_site():
 
 
 def test_without_dns_the_domain_waits_and_the_reserve_goes_on():
-    app, term = domain_app(TO_DOMAIN + ASK + GO + PANEL + OUT, dns=False)
+    app, term = domain_app(TO_DOMAIN + ASK + WHOIS + GO + PANEL + OUT, dns=False)
     assert app.run("fix") == EXIT_OK
     assert not steals(app)
     assert seen(term, f"A {DOMAIN} → {RESERVE_IP}")
@@ -81,7 +81,7 @@ def test_without_dns_the_domain_waits_and_the_reserve_goes_on():
 
 
 def test_rollback_takes_the_reserve_back_to_the_foreign_site():
-    app, _term = domain_app(TO_DOMAIN + ASK + GO + PANEL + OUT)
+    app, _term = domain_app(TO_DOMAIN + ASK + WHOIS + GO + PANEL + OUT)
     assert app.run("fix") == EXIT_OK
     app.env.terminal.feed(*ROLLBACK)
     assert app.run("rollback") == EXIT_OK
@@ -118,14 +118,14 @@ def test_the_check_finds_a_reserve_behind_a_foreign_site():
 
 
 def test_the_start_screen_shows_the_reserves_domain():
-    app, term = domain_app(TO_DOMAIN + ASK + ["q", "enter"])
+    app, term = domain_app(TO_DOMAIN + ASK + WHOIS + ["q", "enter"])
     app.run("fix")
     screen = flat(titled(term, "start.title")[-1])
     assert t("start.domain.ok", node=RESERVE_IP, domain=DOMAIN) in screen
 
 
 def test_the_detailed_plan_has_the_reserves_domain_row():
-    app, term = domain_app(TO_DOMAIN + ASK + ["esc", "q", "enter"])
+    app, term = domain_app(TO_DOMAIN + ASK + WHOIS + ["esc", "q", "enter"])
     app.run("fix")
     screen = flat(titled(term, "plan.title")[-1])
     assert DOMAIN in screen and RESERVE_IP in screen
@@ -140,7 +140,7 @@ def test_an_agent_that_puts_the_site_on_loopback_changes_nothing_on_the_reserve(
         return details, undo
 
     monkeypatch.setattr(fake_reserve, "apply_site", old_agent)
-    app, _term = domain_app(TO_DOMAIN + ASK + GO + PANEL + OUT)
+    app, _term = domain_app(TO_DOMAIN + ASK + WHOIS + GO + PANEL + OUT)
     app.run("fix")
     [site_change] = steals(app)  # the panel is not touched
     assert site_change["state"] == "rolled_back" and site_change["error"] == "check_failed"

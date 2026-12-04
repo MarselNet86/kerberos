@@ -321,4 +321,7 @@ def build_whois() -> FakeWhois:
         "198.51.100.20": AsInfo("64501", "EXAMPLE-DE-CLOUD", "DE"),
         "198.51.100.77": AsInfo("64502", "EXAMPLE-FI-NET", "FI"),
         "192.0.2.60": AsInfo("64503", "EXAMPLE-KZ-TELECOM", "KZ"),
+        # K48: the demo 3x-ui server and its reserve, named by their countries in Happ
+        "203.0.113.50": AsInfo("64504", "EXAMPLE-NL-VPS", "NL"),
+        "203.0.113.60": AsInfo("64505", "EXAMPLE-PL-CLOUD", "PL"),
     })  # fmt: skip

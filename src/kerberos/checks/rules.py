@@ -766,16 +766,22 @@ def xui_reserve_missing(data: CheckInput) -> list[Finding]:
 
 @check("xui.sub_names", "reserves", "low", "xui.sub_names", "fix", panels=("3x-ui",))
 def xui_sub_names(data: CheckInput) -> list[Finding]:
-    """K47: under the balancer of KERBEROS the configs in Happ carry the client's email (the
-    default template of names of 3x-ui v3.5+), or its probe is empty or the one KERBEROS
-    wrote before K47. The name of the main alone gives no finding: the fix sets it, and the
-    person may have named it back."""
+    """K47, K48: under the balancer of KERBEROS the configs in Happ are not named by the
+    countries of their servers («🇳🇱 Нидерланды (Основной)», whois with consent only), carry
+    the client's email (the default template of names of 3x-ui v3.5+), or its probe is
+    empty or the one KERBEROS wrote before K47. A name the person gave gives no finding."""
+    from kerberos.fixes import xui_names
+
     reserve = (data.snapshot.panel_info or {}).get("reserve") or {}
     names = reserve.get("names")
     if not names:
         return []
-    evidence = {"off": list(names["off"]), "renames": names["renames"]}
-    return [finding("xui.sub_names", "panel", not names["off"], evidence,
+    main_ip = data.nodes[0].ipv4 if data.nodes else None
+    addresses = [m["address"] for m in names["members"] if m["address"]]
+    codes = xui_names.countries(data.asn, data.dns, main_ip, addresses)
+    off, count = xui_names.names_off(names, codes)
+    evidence = {"off": off, "renames": count}
+    return [finding("xui.sub_names", "panel", not off, evidence,
                     fix_id="xui.sub_names" if names["writable"] else None)]  # fmt: skip
 
 

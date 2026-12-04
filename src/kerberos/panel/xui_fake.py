@@ -137,6 +137,7 @@ class FakeXui:
         # K37: the other servers of this panel and its subscription balancers
         self.nodes: list[dict] = []
         self.balancers: list[dict] = []
+        self.balancer_updates: list[int] = []  # K48: ids of balancers updated
         # Other 3x-ui servers this panel can reach, by "scheme://address:port/basePath/":
         # their API tokens and inbounds, adopted when one is added as a node.
         self.remotes: dict = {}
@@ -334,6 +335,10 @@ class FakeXui:
                 return self._fail("sub balancer not found")
             self.balancers = kept
             return self._ok("")
+        if method == "POST" and path.count("/") == 3:
+            if not form:
+                raise ContractError("a balancer is updated with a form, as it is made")
+            return self._update_balancer(path.split("/")[-1], pairs)
         return None
 
     def _add_node(self, data: dict) -> tuple[int, bytes]:
@@ -457,31 +462,52 @@ class FakeXui:
         return self._ok({key: done, "skipped": skipped, "errors": []})
 
     def _create_balancer(self, pairs: dict) -> tuple[int, bytes]:
+        built = self._balancer_row(pairs, True)
+        if isinstance(built, str):
+            return self._fail(built)
+        row = {"id": max([b["id"] for b in self.balancers] + [0]) + 1, **built}
+        self.balancers.append(row)
+        return self._ok(copy.deepcopy(row))
+
+    def _balancer_row(self, pairs: dict, enabled: bool) -> Any:
         """As the panel binds the form: inboundIds with PostFormArray (a JSON body loses
-        them), memberWeights one field with a JSON object (v3.8+), for leastLoad only."""
+        them), memberWeights one field with a JSON object (v3.8+), for leastLoad only.
+        The fields of a balancer, or why the panel refuses them."""
         ids = [int(v) for v in pairs.get("inboundIds", [])]
         if not ids:
-            return self._fail("balancer must select at least one inbound")
+            return "balancer must select at least one inbound"
         strategy = (pairs.get("strategy") or ["random"])[-1] or "random"
         if strategy not in ("leastLoad", "leastPing", "random", "roundRobin"):
-            return self._fail("invalid balancer strategy")
+            return "invalid balancer strategy"
         weights: dict = {}
         if self.release >= (3, 8) and pairs.get("memberWeights"):
             weights = json.loads(pairs["memberWeights"][-1])
             if weights and strategy != "leastLoad":
-                return self._fail("balancer weights only apply to the leastLoad strategy")
+                return "balancer weights only apply to the leastLoad strategy"
             if any(float(v) <= 0 for v in weights.values()):
-                return self._fail("balancer member weights must be a positive float32 value")
+                return "balancer member weights must be a positive float32 value"
             weights = {k: v for k, v in weights.items() if int(k) in ids}
-        enabled = (pairs.get("enabled") or ["true"])[-1].lower() == "true"
-        row = {"id": max([b["id"] for b in self.balancers] + [0]) + 1,
-               "remark": (pairs.get("remark") or [""])[-1], "strategy": strategy,
+        if pairs.get("enabled"):
+            enabled = pairs["enabled"][-1].lower() == "true"
+        row = {"remark": (pairs.get("remark") or [""])[-1], "strategy": strategy,
                "inboundIds": ids, "memberWeights": weights or None,
                "sortOrder": max(1, int((pairs.get("sortOrder") or ["1"])[-1])),
                "enabled": enabled}  # fmt: skip
         if not row["remark"].strip():
-            return self._fail("balancer remark is required")
-        self.balancers.append(row)
+            return "balancer remark is required"
+        return row
+
+    def _update_balancer(self, ident: str, pairs: dict) -> tuple[int, bytes]:
+        """As SubBalancerService.Update (K48): every field is replaced by the form, the
+        weights too (left out: gone); `enabled` stays when the form leaves it out."""
+        row = next((b for b in self.balancers if str(b["id"]) == ident), None)
+        if row is None:
+            return self._fail("sub balancer not found")
+        built = self._balancer_row(pairs, row["enabled"])
+        if isinstance(built, str):
+            return self._fail(built)
+        row.update(built)
+        self.balancer_updates.append(row["id"])
         return self._ok(copy.deepcopy(row))
 
     def json_sub(self, sub_id: str, user_agent: str) -> Optional[list]:

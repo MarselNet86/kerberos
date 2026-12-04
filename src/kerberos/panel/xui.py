@@ -106,6 +106,9 @@ class XuiClient:
         self.calls: list[tuple[str, str]] = []
         self.setting_prefix: Optional[str] = None  # where this panel keeps its settings
         self.xray_prefix: Optional[str] = None  # and its Xray template (K35)
+        # K48: what the journal says KERBEROS made here (its balancers, the names it gave);
+        # the screen that opens the panel knows the journal and sets it.
+        self.marks: Any = lambda: {}
 
     # -- transport -----------------------------------------------------
     def request(self, method: str, path: str, body: Optional[dict] = None,
@@ -273,6 +276,24 @@ class XuiClient:
         if fields.get("memberWeights"):
             form["memberWeights"] = json.dumps(fields["memberWeights"])
         return xui_model.balancer(self.request("POST", BALANCERS, form=form))
+
+    def update_balancer(self, ident: int, fields: dict) -> dict:
+        """K48: `POST sub-balancers/{id}` replaces every field (SubBalancerService.Update),
+        weights included: the balancer goes back as just read, with `fields` over it."""
+        row = next((b for b in self.balancers() or [] if b["id"] == ident), None)
+        if row is None:
+            raise PanelError("bad_response", operation=f"POST /{BALANCERS}/{ident}",
+                             detail="no such balancer")  # fmt: skip
+        weights = {str(key): value for key, value in (row["memberWeights"] or {}).items()}
+        current = {"remark": row["remark"], "strategy": row["strategy"],
+                   "inboundIds": row["inboundIds"], "sortOrder": row["sortOrder"],
+                   "enabled": "true" if row["enabled"] else "false",
+                   "memberWeights": weights}  # fmt: skip
+        current.update(fields)
+        form = {key: value for key, value in current.items() if key != "memberWeights"}
+        if current.get("memberWeights"):
+            form["memberWeights"] = json.dumps(current["memberWeights"])
+        return xui_model.balancer(self.request("POST", f"{BALANCERS}/{ident}", form=form))
 
     def delete_balancer(self, ident: int) -> None:
         self.request("POST", f"{BALANCERS}/{ident}/del")
@@ -445,7 +466,7 @@ class XuiClient:
         node_inbounds = self.node_inbounds() if nodes else []
         balancers = read(self.balancers)
         return summary(inbounds, node_inbounds, nodes, balancers, bool(routing.get("writable")),
-                       view)  # fmt: skip
+                       view, self.marks())  # fmt: skip
 
     def xray_summary(self, writable: bool) -> Optional[dict]:
         """K35: what the checks need of the Xray template; None: the panel did not give it.

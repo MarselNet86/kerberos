@@ -44,6 +44,8 @@ def with_node(panel, enable=True):
 def reserve_app(keys, **kwargs):
     app, term = xui_fix(keys, **kwargs)
     with_node(app.env.xui_transport)
+    # K48: with a node whois is asked at S5; these runs answered it before
+    app.env.state.remember(whois=True)
     return app, term
 
 
@@ -345,8 +347,9 @@ HAVE_PANEL = ["tab", "tab", "enter"]  # K39: the row under the server's address 
 
 
 def form(url=REMOTE, token=TOKEN):
-    """The form of part 3, by the row «У меня уже стоит 3x-ui» of the server form (K39)."""
-    return HAVE_PANEL + typed(url) + ["enter"] + typed(token) + ["enter"]
+    """The form of part 3, by the row «У меня уже стоит 3x-ui» of the server form (K39),
+    then whois for the names by country (K48)."""
+    return HAVE_PANEL + typed(url) + ["enter"] + typed(token) + ["enter", "enter"]
 
 
 def with_remote(panel, inbounds=None, tokens=(TOKEN,)):

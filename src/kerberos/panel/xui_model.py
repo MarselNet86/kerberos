@@ -133,6 +133,7 @@ def balancer(raw: Any) -> dict:
         "strategy": str(raw.get("strategy") or "random"),
         "inboundIds": _ids(raw.get("inboundIds"), "balancer inboundIds"),
         "memberWeights": parsed,
+        "sortOrder": _int(raw.get("sortOrder")) or 0,
         "enabled": raw.get("enabled", True) is not False,
     }
 

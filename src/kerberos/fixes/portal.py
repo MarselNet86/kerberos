@@ -911,6 +911,7 @@ class PortalXui(Runner):
         client = XuiClient(new_api, self.env.xui_transport, self.env.clock, self.new_domain)
         self.live = client  # the panel now answers there: an undo talks to it
         client.csrf = getattr(self.session.panel, "csrf", None)
+        client.marks = getattr(self.session.panel, "marks", client.marks)
         for attempt in range(CHECK_ATTEMPTS):
             if attempt:
                 self.env.clock.sleep(CHECK_PAUSE)

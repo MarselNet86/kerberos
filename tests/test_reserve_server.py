@@ -24,7 +24,9 @@ from kerberos.screens.reserve_server import record_uuid
 SERVER = typed(RESERVE_IP) + ["enter", "enter"]  # the address, then port 22 as it stands
 KEY_OK = ["enter"]  # «Ключ мой, продолжить»
 NO_DOMAIN = ["esc"]  # K44: the reserve's own domain is asked next; these tests go without
-NEW = ASKED + ADD + SERVER + KEY_OK + NO_DOMAIN
+WHOIS = ["enter"]  # K48: with a reserve whois is asked, once: the countries for the names
+FORM = ASKED + ADD + SERVER + KEY_OK  # up to the question of the reserve's domain
+NEW = FORM + NO_DOMAIN + WHOIS
 PIN = "ab" * 32
 PRESENT = {"version": "3.11.0", "port": 2053, "basePath": "/secret/", "tls": True, "pin": PIN}
 
@@ -65,7 +67,7 @@ def test_a_clean_server_becomes_the_reserve_with_3x_ui_kerberos_installs():
     assert fields["port"] == server.state["xui"]["port"]
     assert fields["basePath"] == server.state["xui"]["basePath"]
     [made] = [i for i in panel.inbounds if i.get("nodeId") == node["id"]]
-    assert made["remark"] == "KERBEROS резерв" and made["port"] == 443
+    assert made["remark"] == "🇵🇱 Польша (Резерв)" and made["port"] == 443  # K48
     reality = made["streamSettings"]["realitySettings"]
     site = xui_reserve.reality_site(RESERVE_IP)
     assert reality["serverNames"] == [site] and reality["target"] == f"{site}:443"
@@ -141,7 +143,7 @@ def test_3x_ui_already_there_is_taken_as_it_is():
 ])  # fmt: skip
 def test_a_server_kerberos_cannot_use_says_what_to_do(present, arch, key):
     # The form stays open with what to do: Esc leaves it, no domain is asked.
-    app, term = server_app(NEW[:-1] + ["esc"] + GO + PANEL + OUT, present=present, arch=arch)
+    app, term = server_app(FORM + ["esc"] + GO + PANEL + OUT, present=present, arch=arch)
     panel = app.env.xui_transport
     assert app.run("fix") == EXIT_OK
     shown = t(key, address=RESERVE_IP, version="3.8.2", arch=arch)

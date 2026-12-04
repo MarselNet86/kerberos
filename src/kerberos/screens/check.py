@@ -61,18 +61,34 @@ def without_access(run: Run) -> list[str]:
     return [", ".join(names) + (f" ({why})" if why else "") for why, names in groups.items()]
 
 
-def ask_whois(app: App, session: Session) -> Optional[bool]:
-    menu = Menu([("yes", t("s5.whois.yes"), ""), ("no", t("s5.whois.no"), "")])
+def ask_whois(app: App, session: Session, title: Optional[str] = None) -> Optional[bool]:
+    """§10.2, theme 1: may whois.cymru.com learn the addresses? On 3x-ui it tells the
+    countries of the servers for the names in Happ (K48)."""
+    suffix = ".xui" if is_xui(session) else ""
+    menu = Menu([("yes", t("s5.whois.yes" + suffix), ""), ("no", t("s5.whois.no" + suffix), "")])
 
     def handle(key: str) -> Optional[str]:
         if key == "esc":
             return "back"
         return menu.handle(key)
 
-    body = Group(Text(t("s5.whois.question")), Text(""), menu)
+    body = Group(Text(t("s5.whois.question" + suffix)), Text(""), menu)
     keys = (("↑↓", t("keys.select")), ("Enter", t("keys.next")), ("Esc", t("keys.back")))
-    answer = app.interact(t("s5.title"), body, keys, handle)
+    answer = app.interact(title or t("s5.title"), body, keys, handle)
     return None if answer == "back" else answer == "yes"
+
+
+def is_xui(session: Session) -> bool:
+    return session.snapshot is not None and session.snapshot.kind == "3x-ui"
+
+
+def two_servers(session: Session) -> bool:
+    """whois matters with two servers and more (§10.2, theme 1): two selected nodes, or on
+    3x-ui this server and another node of its panel, a reserve (K48)."""
+    if is_xui(session):
+        reserve = (session.snapshot.panel_info or {}).get("reserve") or {}
+        return bool(reserve.get("nodes"))
+    return len([n for n in session.snapshot.nodes if n.uuid in session.selected]) >= 2
 
 
 def progress_table(app: App, session: Session, progress: Any) -> Table:
@@ -96,8 +112,7 @@ def step_collect(app: App, session: Session) -> Any:
         # Esc on S6 goes back past the collection: nothing is asked or read again.
         return BACK
     whois = False
-    candidates = [n for n in session.snapshot.nodes if n.uuid in session.selected]
-    if len(candidates) >= 2:
+    if two_servers(session):
         # Asked once (K25): the answer is kept, `w` on the summary of S4 changes it.
         state = app.env.state
         remembered = state.answers().get("whois") if state is not None else None
