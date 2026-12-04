@@ -1,6 +1,6 @@
 <img src="docs/logo.png" alt="KERBEROS" width="100%">
 
-**kerberos** — скрипт защиты VPN-серверов на Remnawave и 3x-ui: находит, за что их блокируют и взламывают, и исправляет с вашего разрешения.
+**kerberos** — скрипт защиты VPN-серверов на Remnawave и 3x-ui.
 
 ---
 
