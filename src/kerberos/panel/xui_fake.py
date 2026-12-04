@@ -181,6 +181,7 @@ class FakeXui:
         self.node_applied: dict = {}
         self.refused: list = []
         self.port_moves: list = []  # K46: (inbound, old port, new port)
+        self.deleted: list = []  # K50: ids sent to inbounds/del
 
     # -- test helpers ------------------------------------------------------
     def fail(self, method: str, path: str, kind: Union[int, str], times: int = 1) -> None:
@@ -338,6 +339,8 @@ class FakeXui:
             if form or not isinstance(data, dict):
                 raise ContractError("KERBEROS adds an inbound with JSON")
             return self._add_inbound(data)
+        if method == "POST" and path.startswith("panel/api/inbounds/del/"):
+            return self._del_inbound(path.rsplit("/", 1)[1])
         if method == "GET" and path == "panel/api/server/getNewX25519Cert":
             self.key_pairs += 1
             return self._ok({"privateKey": f"demo-private-{self.key_pairs:04d}",
@@ -450,6 +453,29 @@ class FakeXui:
         if remote is not None:
             remote.setdefault("inbounds", []).append(copy.deepcopy(item))
         return self._ok(self._answer(item))
+
+    def _del_inbound(self, raw: str) -> tuple[int, bytes]:
+        """As InboundService.DelInbound of v3.12 (K50): the row goes with its clients, every
+        balancer drops it, a node's inbound goes from the node too; an id the panel does not
+        hold is no error, the answer is the id either way."""
+        if not raw.isdigit():
+            return self._fail(f'strconv.Atoi: parsing "{raw}": invalid syntax')
+        ident = int(raw)
+        item = next((i for i in self.inbounds if i["id"] == ident), None)
+        self.deleted.append(ident)
+        if item is None:
+            return self._ok(ident)
+        self.inbounds = [i for i in self.inbounds if i["id"] != ident]
+        for balancer in self.balancers:
+            balancer["inboundIds"] = [i for i in balancer["inboundIds"] if i != ident]
+        remote = self.node_remotes.get(item.get("nodeId")) if item.get("nodeId") else None
+        if remote is not None:
+            # An adopted inbound carries `n<id>-` here and its own tag on the node.
+            tag = str(item["tag"]).removeprefix(f"n{item['nodeId']}-")
+            remote["inbounds"] = [i for i in remote.get("inbounds") or []
+                                  if i.get("tag") not in (tag, item["tag"])]  # fmt: skip
+        self.node_applied.pop(ident, None)
+        return self._ok(ident)
 
     def _adopt(self) -> None:
         """The traffic sync adopts the inbounds of a new node: nodeId set, the tag with
