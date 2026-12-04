@@ -864,6 +864,20 @@ def xui_sub_names(data: CheckInput) -> list[Finding]:
                     fix_id="xui.sub_names" if names["writable"] else None)]  # fmt: skip
 
 
+@check("xui.sub_json_incy", "reserves", "medium", "xui.sub_json_ua", "fix", panels=("3x-ui",))
+def xui_sub_json_incy(data: CheckInput) -> list[Finding]:
+    """K54: under the balancer of KERBEROS the JSON subscription, and «🔄 Авто» with it,
+    goes to Happ alone: the regex of its User-Agents does not match Incy (`INCY/1.0/ios`),
+    so Incy gets bare links and never switches to the reserve. Only where KERBEROS writes
+    the settings (v3.2+) and the JSON subscription is served on the plain URL. A finding only
+    where it is so: the regex KERBEROS writes since K54 matches both, scores stay."""
+    incy = ((data.snapshot.panel_info or {}).get("reserve") or {}).get("incy")
+    if not incy or incy["ok"]:
+        return []
+    return [finding("xui.sub_json_incy", "panel", False, {"kerberos": incy["kerberos"]},
+                    fix_id="xui.sub_json_ua")]  # fmt: skip
+
+
 @check("xui.ping_type", "scanning", "medium", "xui.ping_type", "fix", panels=("3x-ui",))
 def xui_ping_type(data: CheckInput) -> list[Finding]:
     """K33: Happ measures the delay with direct pings to the server's IP. 3x-ui sends it a

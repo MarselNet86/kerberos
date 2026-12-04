@@ -68,6 +68,9 @@ FULL_CONFIG = {"xui.sub_json_full", "xui.sub_json_base"}
 # K53: a finding only where Reality stands on the panel's domain or a telling name; the demo's
 # do not, so its scores stay. Covered in test_k53_sni_domain.py.
 PANEL_DOMAIN_SNI = {"reality.panel_domain"}
+# K54: a finding only where the JSON subscription of a reserve of KERBEROS skips Incy; the demo
+# reserve gets the regex of K54, so its score stays. Covered in test_xui_incy.py.
+INCY = {"xui.sub_json_incy"}
 
 
 @pytest.fixture(scope="module")
@@ -82,7 +85,7 @@ def results(data, check_id):
 def test_registry_is_section_10_2():
     run_checks(demo_input()[1])  # registers the rules
     others = (XUI_ONLY | RENEWALS | PROFILELESS | RU_HOSTER | OLD_KERBEROS | RESERVE_KEYS
-              | PORT_443 | SUB_NAMES | FULL_CONFIG | PANEL_DOMAIN_SNI)  # fmt: skip
+              | PORT_443 | SUB_NAMES | FULL_CONFIG | PANEL_DOMAIN_SNI | INCY)  # fmt: skip
     assert {item.check_id for item in REGISTRY} == SECTION_10_2 | others
 
 
