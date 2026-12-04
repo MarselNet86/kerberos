@@ -186,6 +186,9 @@ class FakeXui:
         self.node_applied: dict = {}
         self.refused: list = []
         self.port_moves: list = []  # K46: (inbound, old port, new port)
+        # K55: Xray of this server listens where its inbound moved; the demo ties it to the
+        # listening facts of the server's agent. Called with (old port, new port).
+        self.on_port_move: Optional[Callable[[int, int], None]] = None
         self.deleted: list = []  # K50: ids sent to inbounds/del
 
     # -- test helpers ------------------------------------------------------
@@ -939,7 +942,10 @@ class FakeXui:
         if self.version >= 3:
             for key in ("settings", "streamSettings", "sniffing"):
                 stored[key] = json.loads(stored[key])
+        old_port = current["port"]
         current.update(stored)
+        if port != old_port and not current.get("nodeId") and self.on_port_move is not None:
+            self.on_port_move(old_port, port)
         return self._ok(self._answer(current))
 
     def node_stream(self, ident: int) -> dict:

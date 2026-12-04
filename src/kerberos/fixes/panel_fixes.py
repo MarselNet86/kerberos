@@ -209,6 +209,8 @@ class PanelFixes:
             return False
         self.engine.event("check", item, "ok")
         self.engine.finish(change, "applied")
+        if item.fix_id == "xui.reality_port":
+            self.read_moved_server(item)
         if item.fix_id == "reality.own_names":
             from kerberos.fixes.own_names import close_pending
 
@@ -845,6 +847,35 @@ class PanelFixes:
             if attempt + 1 < CHECK_ATTEMPTS:
                 self.env.clock.sleep(CHECK_PAUSE)
         return False
+
+    def read_moved_server(self, item: Any) -> None:
+        """K55: the score after sees this server as Reality stands now. Its facts and the
+        outside probe were taken before the move: the old port would count as a stray public
+        one, and `probe.no_sni` would look for the site on 443 with a probe of the old port.
+        A reserve is not among the nodes the checks read: the panel read again does for it."""
+        from kerberos.fixes.xui_port import PORT
+        from kerberos.nodes import schema
+        from kerberos.nodes.transport import NodeAgentError, TransportError
+        from kerberos.state import reserve_address
+
+        ref = item.params.get("node") or ""
+        data = self.session.data.get("input")
+        node = data.node_data(ref) if data is not None and not reserve_address(ref) else None
+        if node is None:
+            return
+        try:
+            node.facts = schema.facts(self.env.transport.agent(self.engine.target(ref), "facts"))
+        except (NodeAgentError, TransportError, schema.BadAnswer):
+            pass  # the score after then counts the facts KERBEROS has
+        prober = self.env.prober
+        if prober is None or not node.ipv4:
+            return
+        tls = prober.tls_names(node.ipv4, PORT, None)
+        data.tls[node.ipv4] = tls
+        for name in tls.names:
+            if data.resolves_to(name, data.node_ips(node)):
+                data.pages[(node.ipv4, PORT, name, "/")] = prober.http(node.ipv4, PORT, name, "/")
+                break
 
     def padding_matches(self, change: Change, hosts: dict) -> bool:
         """The server and every client of the inbound carry the same padding fields."""

@@ -84,3 +84,20 @@ def test_remnawave_stays_on_443():
     data = app.session.data["input"]
     assert {reality_port(data.snapshot, n.node) for n in data.nodes} == {443}
     assert t("log.title")  # the text exists for both panels
+
+
+def test_the_score_after_sees_reality_moved_to_443():
+    """K55: found on the owner's server — after Reality moved to 443 the score went down: the
+    old port counted as a stray public one (facts of before the move) and the site was looked
+    for on 443 with the probe taken on the old port. The server is read again after it."""
+    app, _term = xui_fix(WITH_DOMAIN + GO + PANEL + OUT)
+    reality_on(app)
+    assert app.run("fix") == EXIT_OK
+    run = app.session.data["run"]
+    moved = next(c for c in run["changes"] if c["fixId"] == "xui.reality_port")
+    assert moved["state"] == "applied"
+    after = {f["checkId"]: f for f in run["findingsAfter"]}
+    assert f"{PORT}/tcp" not in after["ports.public"]["evidence"]["ports"]
+    assert after["probe.no_sni"]["ok"], after["probe.no_sni"]["evidence"]
+    assert "port" not in after["probe.no_sni"]["evidence"]
+    assert run["scoreAfter"] >= run["scoreBefore"]
