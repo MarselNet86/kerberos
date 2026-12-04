@@ -36,8 +36,13 @@ def evidence_value(key: str, value) -> str:
     return str(value)
 
 
+def variant(key: str, evidence: dict) -> str:
+    """K50: foreign names next to the own domain have words of their own (`<key>.foreign`)."""
+    return f"{key}.foreign" if evidence.get("foreign") and f"{key}.foreign" in TEXT else key
+
+
 def fill(key: str, evidence: dict) -> str:
-    template = TEXT.get(key, "")
+    template = TEXT.get(variant(key, evidence), "")
     values = _Values({k: evidence_value(k, v) for k, v in evidence.items()})
     return string.Formatter().vformat(template, (), values)
 
@@ -51,13 +56,14 @@ def action(finding: Finding) -> tuple[str, str]:
     if finding["ok"]:
         return t("action.passed"), "ok"
     item = spec(finding["checkId"])
-    how = TEXT.get(f"check.{finding['checkId']}.how", "")
+    evidence = finding.get("evidence") or {}
+    how = TEXT.get(variant(f"check.{finding['checkId']}.how", evidence), "")
     if item.kind == "fix" and finding["fixId"]:
         return t("action.fix"), "ok"
     if item.kind == "fix":
         # The fix does not apply here (no Caddy of §10.10 for panel.public, padding half set):
         # what to do by hand, in the words of that check (K19).
-        manual = TEXT.get(f"check.{finding['checkId']}.manual") or how
+        manual = fill(f"check.{finding['checkId']}.manual", evidence) or how
         return t("action.manual", how=manual), "risk.medium"
     if item.kind == "explain":
         return t("action.explain", how=how), "muted"
@@ -195,9 +201,10 @@ def row_evidence(members: list[Finding]) -> dict:
 def todo(finding: Finding) -> str:
     """What to do about a problem KERBEROS does not fix itself, as a sentence."""
     item = spec(finding["checkId"])
-    how = TEXT.get(f"check.{finding['checkId']}.how", "")
+    evidence = finding.get("evidence") or {}
+    how = TEXT.get(variant(f"check.{finding['checkId']}.how", evidence), "")
     if item.kind == "fix":
-        how = TEXT.get(f"check.{finding['checkId']}.manual") or how
+        how = fill(f"check.{finding['checkId']}.manual", evidence) or how
     return how[:1].upper() + how[1:]
 
 
@@ -272,7 +279,8 @@ def report_blocks(findings: list[Finding], node_names: dict,
             details = []
             for members in members_list:
                 details.append(_problem_line(members, node_names, mask))
-                threat = TEXT.get(f"check.{members[0]['checkId']}.threat", "")
+                threat = TEXT.get(variant(f"check.{members[0]['checkId']}.threat",
+                                          members[0]["evidence"]), "")  # fmt: skip
                 if threat:
                     details.append(Text("  " + threat, style="muted"))
             area_rows.append(BlockRow(
@@ -294,7 +302,8 @@ def report_blocks(findings: list[Finding], node_names: dict,
         manual_rows = []
         for members in manual:
             nodes, others = row_where(members, node_names)
-            details = [Text(TEXT.get(f"check.{members[0]['checkId']}.threat", ""), style="muted")]
+            threat = variant(f"check.{members[0]['checkId']}.threat", members[0]["evidence"])
+            details = [Text(TEXT.get(threat, ""), style="muted")]
             evidence = details_text(members)
             if evidence:
                 details.append(Text(mask(evidence), style="muted"))

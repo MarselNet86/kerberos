@@ -173,3 +173,61 @@ def on_group(group: str, *keys: str) -> list[str]:
     upper, _domains = layout([item for item, _names in demo_plan()], set())
     index = next(n for n, r in enumerate(upper) if r.kind == "group" and r.group == group)
     return ["home"] + ["down"] * index + list(keys)
+
+
+OLD_NAME = "www.example.net"
+
+
+def before_v63(app: App, panel=None, old: str = OLD_NAME) -> dict:
+    """K50: the last «Исправление» as a run before v63 left it: the old name next to the
+    domain in Reality and the finalization a day later pending (tech.md §10.4 step 6), so
+    `kerberos finalize` of such runs keeps its tests. Returns the run."""
+    import json
+    from datetime import timedelta
+
+    from kerberos.fixes.journal import RunStore
+    from kerberos.fixes.panel_changes import digest, load_snapshot, save_snapshot
+
+    panel = panel if panel is not None else app.env.panel_transport
+    store = RunStore(app.env.state, app.env.clock)
+    run = next(r for r in store.runs() if r["mode"] == "fix")
+    due = (app.env.clock.now() + timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    names = {uuid: record.name for uuid, record in app.env.state.nodes().items()}
+    for change in run["changes"]:
+        if change["state"] not in ("applied", "confirmed"):
+            continue
+        details, item = change["details"], None
+        if change["fixId"] in ("self_steal.profile", "self_steal.own_profile"):
+            profile = next(p for p in panel.profiles if p["uuid"] == details["profileUuid"])
+            for inbound in profile["config"]["inbounds"]:
+                reality = (inbound.get("streamSettings") or {}).get("realitySettings")
+                if isinstance(reality, dict):
+                    reality["serverNames"] = [*reality["serverNames"], old]
+            node = next(n for n in panel.nodes if (n.get("configProfile") or {}).get(
+                "activeConfigProfileUuid") == profile["uuid"])  # fmt: skip
+            item = {"profileUuid": profile["uuid"], "nodeUuid": node["uuid"],
+                    "nodeName": node["name"]}  # fmt: skip
+            # What such a run wrote had the old name: a rollback sees no hand edit.
+            details["written"] = digest(profile["config"])
+            details["writtenPath"] = save_snapshot(store, run["runId"], "profile-before-v63",
+                                                   profile["config"])  # fmt: skip
+        if change["fixId"] == "xui.reality":
+            fake = app.env.xui_transport
+            written = load_snapshot(details.get("writtenPath")) or {}
+            for ident in details["inbounds"]:
+                inbound = fake.inbound(int(ident))
+                stream = fake.stream(int(ident))
+                stream["realitySettings"]["serverNames"].append(old)
+                raw = isinstance(inbound["streamSettings"], str)
+                inbound["streamSettings"] = json.dumps(stream) if raw else stream
+                written[ident] = stream
+            details["writtenPath"] = save_snapshot(store, run["runId"], "xui-before-v63",
+                                                   written)  # fmt: skip
+            ref = change["target"].partition(":")[2]
+            item = {"panel": "3x-ui", "inbounds": list(details["inbounds"]), "nodeUuid": ref,
+                    "nodeName": names.get(ref, ref)}  # fmt: skip
+        if item is not None:
+            run["pending"].append({"changeId": change["changeId"], "action": "finalize",
+                                   "due": due, "domain": details["domain"], **item})  # fmt: skip
+    store.save(run)
+    return run

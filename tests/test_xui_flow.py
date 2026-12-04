@@ -85,18 +85,18 @@ def test_fix_moves_reality_to_the_own_domain():
     assert app.run("fix") == EXIT_OK
     after = reality(app)
     assert after["target"] == "127.0.0.1:8445"
-    assert after["serverNames"] == [XUI_DOMAIN, "www.example.net"]
+    assert after["serverNames"] == [XUI_DOMAIN], "no old name, no foreign SNI (K50)"
     assert after["privateKey"] == "DEMO_KEY_XUI" and after["shortIds"] == ["", "a1b2c3d4"]
     clients = app.env.xui_transport.inbound(1)["settings"]["clients"]
     assert [c["email"] for c in clients] == ["demo-user-1", "demo-user-2", "demo-user-3"]
     facts = local_node(app).state["facts"]
     assert facts["ssh"]["passwordAuthentication"] is False and facts["mptcp"]["enabled"] is False
     run = last_run(app)
-    pending = run["pending"][0]
-    assert pending["panel"] == "3x-ui" and pending["inbounds"] == ["1"]
+    assert run["pending"] == [], "nothing to finalize (K50)"
+    [change] = [c for c in run["changes"] if c["fixId"] == "xui.reality"]
+    assert change["details"]["oldNames"] == {"1": ["www.example.net"]}, "the names that left"
     assert "DEMO_KEY_XUI" not in json.dumps(run), "the Reality key stays out of run.json"
     assert run["scoreAfter"] > run["scoreBefore"]
-    assert seen(term, t("plan.finalize.xui")[:40])
 
 
 def test_fix_rollback_returns_reality_and_ssh():

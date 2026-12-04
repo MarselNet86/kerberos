@@ -1,6 +1,6 @@
 """Review K13, finalization, the lock and exit codes: each test replays a review scenario."""
 
-from helpers import make_app
+from helpers import before_v63, make_app
 from test_review_logic import (
     APPLY,
     DONE,
@@ -25,16 +25,17 @@ def store_of(app):
 
 
 # -- app 16 (v19): the timer signs in with the saved API token; KERBEROS makes no token ------
-def test_failed_timer_is_not_reported_and_no_token_is_made():
+def test_own_domain_sets_no_timer_and_makes_no_token():
+    """K50: «Свой домен» leaves no old name, so there is no finalization to time."""
     panel, nodes = fleet()
     app, _term, _code = fix(domain_keys(NL1, "nl-1.example.com") + APPLY + DONE,
                             panel, nodes)  # fmt: skip
     run = fix_run(app)
-    assert any(c[:1] == ("systemd-run",) for c in app.env.host.calls)  # the demo host has none
-    assert run["finalizeTimer"] is None
+    assert not any(c[:1] == ("systemd-run",) for c in app.env.host.calls)
+    assert run["pending"] == [] and not run.get("finalizeTimer")
     assert not (store_of(app).path(run["runId"]) / "finalize.token").exists()
     made = [method for method, path, _b in panel.log if path.startswith("/tokens")]
-    assert made == ["POST"], "only the token S2 made (K30): the timer makes none of its own"
+    assert made == ["POST"], "only the token S2 made (K30)"
 
 
 def test_timer_of_a_rolled_back_run_finds_nothing_to_do():
@@ -44,8 +45,8 @@ def test_timer_of_a_rolled_back_run_finds_nothing_to_do():
     keys = TO_PLAN + domain_keys(NL1, "nl-1.example.com") + APPLY + DONE
     app, _term = make_app(keys, panel=panel, nodes=list(nodes.values()), height=46, host=host)
     app.run("fix")
-    run = fix_run(app)
-    assert run["finalizeTimer"]
+    run = before_v63(app, panel)  # K50: a timer comes only from a run before v63
+    assert run["pending"]
     app.env.terminal.feed(*ROLLBACK, "x")
     assert app.run("rollback") == EXIT_OK
     writes = len(panel.mutations)

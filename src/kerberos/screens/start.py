@@ -124,10 +124,11 @@ def start_body(app: App, session: Session, items: list[PlanItem], state: dict) -
     names = {n.uuid: n.name for n in session.snapshot.nodes}
     numbers = counts(findings, names)
     follow_admin_key(items)
-    from kerberos.fixes.plan import follow_xui_domain
+    from kerberos.fixes.plan import follow_xui_domain, follow_xui_reserve
     from kerberos.fixes.xui_subscription import follow as follow_xui_routing
 
     follow_xui_domain(items)
+    follow_xui_reserve(items)
     follow_xui_routing(items)
     tasks = tasks_of(items)
     head = [Text(t("start.score", score=session.data["score"], after=projected(findings)),
@@ -260,6 +261,7 @@ def step_start(app: App, session: Session) -> Any:
             app.screen_help = ""
         if result == "go":
             fix.follow_admin_key(items)
+            fix.follow_xui_reserve(items)
             fix.follow_xui_routing(items)
             session.data["one_button"] = True
             return NEXT
@@ -381,7 +383,12 @@ def todos(app: App, session: Session, run: dict, after: list) -> list[tuple[str,
         ):
             continue  # fmt: skip
         node = data.node_data(item.node_uuid or "")
-        ip = app.mask((node.ipv4 if node else "") or "")
+        ip = (node.ipv4 if node else "") or ""
+        if node is None and item.params.get("address"):
+            from kerberos.fixes.reserve_steal import reserve_ipv4
+
+            ip = reserve_ipv4(app.env.prober, item.params["address"]) or ""  # K44: the reserve
+        ip = app.mask(ip)
         name = app.mask(app.session_name(item.node_uuid))
         domain = app.mask(item.params.get("domain") or t("todo.your_domain"))
         found.append((t("todo.domain", node=name), [f"A {domain} → {ip}", again]))
@@ -402,8 +409,9 @@ def todos(app: App, session: Session, run: dict, after: list) -> list[tuple[str,
                           [f"ssh-copy-id root@{ip}", again]))  # fmt: skip
         elif item.blocked and item.fix_id != "self_steal":
             found.append((f"{fix_label(app, item)}: {blocked_text(item)}", []))
-        elif item.fix_id == "xui.reserve" and not item.selected:
-            # K37: the reserve was skipped; the next run asks it again.
+        elif item.fix_id == "xui.reserve" and not (item.selected or item.params.get("newServer")):
+            # K37: the reserve was skipped; the next run asks it again. A new server
+            # waiting for its domain's DNS (K50) has the step of that domain above.
             found.append((t("todo.xui_reserve"), [again]))
     names = {n.uuid: n.name for n in session.snapshot.nodes}
     for members in rows(after, names):

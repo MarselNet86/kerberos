@@ -2,7 +2,8 @@
 сервер»). KERBEROS gets to the server as S4 gets to a node, its agent installs the pinned
 3x-ui when there is none, the token comes from the panel's own command and stays in memory,
 the node is added with its certificate pinned, and an inbound of the main's kind is made on
-it through this panel when it has none. Part 2 then joins the main and the reserve."""
+it through this panel when it has none, on the reserve's own domain (K50). Part 2 then
+joins the main and the reserve."""
 
 import json
 
@@ -23,16 +24,21 @@ from kerberos.screens.reserve_server import record_uuid
 
 SERVER = typed(RESERVE_IP) + ["enter", "enter"]  # the address, then port 22 as it stands
 KEY_OK = ["enter"]  # «Ключ мой, продолжить»
-NO_DOMAIN = ["esc"]  # K44: the reserve's own domain is asked next; these tests go without
+RESERVE_DOMAIN = "mp4.example.com"
+# K44, K50: the reserve's own domain is asked next, and there is no reserve without it
+DOMAIN = typed(RESERVE_DOMAIN) + ["enter"]
 WHOIS = ["enter"]  # K48: with a reserve whois is asked, once: the countries for the names
 FORM = ASKED + ADD + SERVER + KEY_OK  # up to the question of the reserve's domain
-NEW = FORM + NO_DOMAIN + WHOIS
+NEW = FORM + DOMAIN + WHOIS
+STUB = f"{RESERVE_IP}:8445"  # K45: the reserve's own site, on its own IPv4
 PIN = "ab" * 32
 PRESENT = {"version": "3.11.0", "port": 2053, "basePath": "/secret/", "tls": True, "pin": PIN}
 
 
-def server_app(keys, present=None, arch="amd64", **kwargs):
+def server_app(keys, present=None, arch="amd64", dns=True, **kwargs):
     app, term = xui_fix(keys, **kwargs)
+    if dns:
+        app.env.prober.dns[RESERVE_DOMAIN] = [RESERVE_IP]
     panel = app.env.xui_transport
     for i, client in enumerate(panel.inbounds[0]["settings"]["clients"], 1):
         client["subId"] = f"sub-{i}"
@@ -40,6 +46,7 @@ def server_app(keys, present=None, arch="amd64", **kwargs):
         node = reserve_server("reserve-1", RESERVE_IP, panel.remotes, present=present,
                               arch=arch, panel_ip="203.0.113.50")  # fmt: skip
         app.env.transport.nodes[RESERVE_IP] = node
+        app.env.prober.by_address[RESERVE_IP] = node  # its own site, seen from outside
     panel.start_sub()
     return app, term
 
@@ -69,8 +76,7 @@ def test_a_clean_server_becomes_the_reserve_with_3x_ui_kerberos_installs():
     [made] = [i for i in panel.inbounds if i.get("nodeId") == node["id"]]
     assert made["remark"] == "🇵🇱 Польша (Резерв)" and made["port"] == 443  # K48
     reality = made["streamSettings"]["realitySettings"]
-    site = xui_reserve.reality_site(RESERVE_IP)
-    assert reality["serverNames"] == [site] and reality["target"] == f"{site}:443"
+    assert reality["serverNames"] == [RESERVE_DOMAIN] and reality["target"] == STUB  # K50
     assert reality["privateKey"].startswith("demo-private-")
     assert len(reality["shortIds"]) == 2 and all(len(s) == 16 for s in reality["shortIds"])
     assert {c["email"] for c in made["settings"]["clients"]} == {"demo-user-1", "demo-user-2",
@@ -80,7 +86,8 @@ def test_a_clean_server_becomes_the_reserve_with_3x_ui_kerberos_installs():
     change = change_of(app)
     assert change["state"] == "applied" and change["error"] is None
     assert change["params"]["newServer"] == {"address": RESERVE_IP, "sshPort": 22,
-                                             "node": record_uuid(RESERVE_IP)}  # fmt: skip
+                                             "node": record_uuid(RESERVE_IP),
+                                             "domain": RESERVE_DOMAIN}  # fmt: skip
     install = change["details"]["install"]
     assert install["version"] == "3.12.0" and install["arch"] == "amd64"
     assert install["port"] == server.state["xui"]["port"]
@@ -284,10 +291,9 @@ def test_what_kerberos_needs_of_a_server(info, problem):
     assert (found[0] if found else None) == problem
 
 
-def test_the_foreign_site_is_from_the_list_and_the_same_every_time():
-    sites = {xui_reserve.reality_site(f"203.0.113.{i}") for i in range(1, 60)}
-    assert sites <= set(xui_reserve.REALITY_SITES) and len(sites) > 1
-    assert xui_reserve.reality_site(RESERVE_IP) == xui_reserve.reality_site(RESERVE_IP)
+def test_the_own_site_is_the_reserves_ipv4_on_the_stub_port():
+    assert xui_reserve.own_site("203.0.113.20") == "203.0.113.20:8445"
+    assert not hasattr(xui_reserve, "REALITY_SITES"), "K50: no list of foreign sites"
 
 
 def test_the_port_is_443_else_the_mains_else_none():
@@ -301,9 +307,11 @@ def test_the_new_inbound_has_no_clients_and_its_own_keys():
     main = {"protocol": "vless", "settings": {"clients": [{"email": "x"}], "decryption": "none"},
             "streamSettings": reality_stream(), "sniffing": {"enabled": True}}  # fmt: skip
     keys = {"privateKey": "priv", "publicKey": "pub"}
-    made = xui_reserve.new_inbound(main, 7, 443, keys, "www.apple.com", ["a" * 16, "b" * 16])
+    made = xui_reserve.new_inbound(main, 7, 443, keys, "mp4.example.com", "203.0.113.20:8445",
+                                   ["a" * 16, "b" * 16])  # fmt: skip
     assert made["settings"] == {"clients": [], "decryption": "none"} and made["nodeId"] == 7
     reality = made["streamSettings"]["realitySettings"]
-    assert reality["privateKey"] == "priv" and reality["serverNames"] == ["www.apple.com"]
+    assert reality["privateKey"] == "priv" and reality["serverNames"] == ["mp4.example.com"]
+    assert reality["target"] == "203.0.113.20:8445"
     assert main["streamSettings"]["realitySettings"]["privateKey"] != "priv", "the main is kept"
-    assert json.dumps(made).count("www.apple.com:443") == 1
+    assert json.dumps(made).count("203.0.113.20:8445") == 1

@@ -4,9 +4,9 @@ The same site and certificate as on a Remnawave node (agent, step 1). In
 3x-ui the clients' links are built from the inbound itself, so instead of
 a profile, host copies and old hosts switched off, KERBEROS changes the
 Reality inbounds of this server: the destination becomes the local stub
-site and the own domain goes first in serverNames; the old names stay for a
-day, until `kerberos finalize`. 3x-ui puts a random name of serverNames into
-a fresh link, so for that day part of the clients may still get an old one.
+site and the own domain is the only name in serverNames (K50). 3x-ui puts a
+random name of serverNames into every link and every document of the JSON
+subscription: an old name left there gave part of the clients a foreign SNI.
 Then the clients' links of this server go to the domain too (K31, §7.6).
 """
 
@@ -18,7 +18,7 @@ from typing import Any
 from kerberos.checks import reality_port
 from kerberos.fixes import xui_links
 from kerberos.fixes.panel_changes import digest, save_snapshot
-from kerberos.fixes.self_steal import FINALIZE_AFTER, SelfSteal, StepFailed
+from kerberos.fixes.self_steal import SelfSteal, StepFailed
 
 STUB = "127.0.0.1:8445"
 
@@ -29,25 +29,29 @@ def is_reality(item: dict) -> bool:
 
 
 def with_domain(stream: dict, domain: str, target: str = STUB) -> dict:
-    """Reality of one inbound pointed at the stub site, the domain first in serverNames.
+    """Reality of one inbound pointed at the stub site, the domain its only name (K50).
     `target`: on a reserve of 3x-ui the site's public address (K45)."""
     stream = copy.deepcopy(stream)
     reality = stream.setdefault("realitySettings", {})
     # Panels before v2.8 write `dest`, newer ones `target`: keep the inbound's own word.
     key = "dest" if "dest" in reality and "target" not in reality else "target"
     reality[key] = target
-    names = [n for n in reality.get("serverNames") or [] if isinstance(n, str) and n]
-    reality["serverNames"] = [domain] + [n for n in names if n != domain]
+    reality["serverNames"] = [domain]
     return stream
 
 
 def without_old_names(stream: dict, domain: str) -> dict:
-    """Finalization: only the own domain is left (a no-op when it is not there)."""
+    """Finalization of a run before v63: only the own domain is left (a no-op when it is not
+    there)."""
     stream = copy.deepcopy(stream)
     reality = stream.get("realitySettings") or {}
     if domain in (reality.get("serverNames") or []):
         reality["serverNames"] = [domain]
     return stream
+
+
+def names_of(stream: dict) -> list:
+    return list((stream.get("realitySettings") or {}).get("serverNames") or [])
 
 
 class SelfStealXui(SelfSteal):
@@ -62,26 +66,22 @@ class SelfStealXui(SelfSteal):
         self.point(change, targets)
         return change
 
-    def point(self, change: Any, targets: list[dict], keep_old: bool = True,
-              target: str = STUB) -> None:  # fmt: skip
-        """Reality of these inbounds onto the stub site and the domain; `keep_old`: the old
-        names stay until `kerberos finalize` (an inbound made in this run has no clients
-        with old links, K44)."""
+    def point(self, change: Any, targets: list[dict], target: str = STUB) -> None:
+        """Reality of these inbounds onto the stub site and the domain, nothing else."""
         self.changed = {i["tag"] for i in targets}
         run_id = self.engine.run["runId"]
         before = {str(i["id"]): i["streamSettings"] for i in targets}
         written = {str(i["id"]): with_domain(i["streamSettings"], self.domain, target)
                    for i in targets}  # fmt: skip
-        if not keep_old:
-            for stream in written.values():
-                stream["realitySettings"]["serverNames"] = [self.domain]
+        # The names that left (K50: all but the domain), as a finalization once named them.
+        left = {k: [n for n in names_of(v) if n != self.domain] for k, v in before.items()}
         # Both snapshots hold the Reality private key: 0600 files, never run.json.
         name = f"xui-reality-{change['changeId'][:8]}"
         change["before"] = save_snapshot(self.engine.store, run_id, name, before)
         change["details"] = {
             "domain": self.domain,
             "inbounds": sorted(written, key=int),
-            "oldNames": {k: written[k]["realitySettings"]["serverNames"][1:] for k in written},
+            "oldNames": left,
             "written": {k: digest(v) for k, v in written.items()},
             "writtenPath": save_snapshot(self.engine.store, run_id, f"{name}-written", written),
         }
@@ -123,16 +123,3 @@ class SelfStealXui(SelfSteal):
         change = self.reality()
         self.links()
         return change
-
-    def pending(self, change: Any) -> dict:
-        due = self.env.clock.now() + FINALIZE_AFTER
-        return {
-            "changeId": change["changeId"],
-            "action": "finalize",
-            "due": due.strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "panel": "3x-ui",
-            "inbounds": change["details"]["inbounds"],
-            "domain": self.domain,
-            "nodeUuid": self.node.uuid,
-            "nodeName": self.node.name,
-        }

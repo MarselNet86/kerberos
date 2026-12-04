@@ -150,6 +150,9 @@ class Collector:
                 names += [c["domain"] for c in data.facts["certbot"].get("certs", [])]
                 for site in data.facts["nginx"].get("sites", []):
                     names += site.get("serverNames", [])
+        # K50: the names of a reserve of 3x-ui and its address, to tell a foreign one.
+        for site in ((self.snapshot.panel_info or {}).get("reserve") or {}).get("sites") or []:
+            names += [site.get("address") or "", *(site.get("names") or [])]
         return [n for n in dict.fromkeys(names) if n and "." in n and not is_ip(n)]
 
     def sites(self, data: CheckInput, item: NodeData) -> None:

@@ -42,6 +42,7 @@ PANEL_FIXES = {
     "xui.reserve",
     "xui.reality_port",
     "xui.sub_names",
+    "reality.own_names",
 }
 
 
@@ -167,6 +168,10 @@ def undo(client: PanelClient, change: dict,
         if fix_id == "xhttp.padding":
             return undo_padding(client, change, ask)
         if fix_id == "self_steal.profile":
+            return undo_profile(client, change, ask)
+        if fix_id == "reality.own_names":  # K50: the one of self_steal.profile or xui.reality
+            if (change.get("details") or {}).get("panel") == "3x-ui":
+                return undo_xui_reality(client, change, ask)
             return undo_profile(client, change, ask)
         if fix_id == "self_steal.own_profile":
             return undo_own_profile(client, change, ask)

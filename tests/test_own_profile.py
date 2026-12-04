@@ -100,6 +100,12 @@ def state_of(panel):
 
 def plan_of(panel, nodes=None):
     """The plan S7 shows for this fleet, built as the flow builds it."""
+    _findings, plan, names = checked(panel, nodes)
+    return plan, names
+
+
+def checked(panel, nodes=None):
+    """The findings and the plan of this fleet, as the flow builds them, and node names."""
     env = Env(terminal=None, clock=FakeClock(), masker=Masker(), demo=True)
     attach(env)
     env.panel_transport = copy.deepcopy(panel)
@@ -117,7 +123,8 @@ def plan_of(panel, nodes=None):
     data = Collector(env, snapshot, selected, access, True, Progress()).run()
     admin = {"mode": "mine", "keys": ["ssh-ed25519 AAAA admin@laptop"]}
     names = {n.node.uuid: n.node.name for n in data.nodes}
-    return build_plan(run_checks(data), data, admin, {}), names
+    findings = run_checks(data)
+    return findings, build_plan(findings, data, admin, {}), names
 
 
 def domain_row(panel, name, *keys, nodes=None):
@@ -198,7 +205,7 @@ def test_the_node_gets_its_own_profile_and_the_shared_one_stays():
     settings = reality_of(own)["streamSettings"]["realitySettings"]
     assert settings["privateKey"] == old_key["privateKey"]
     assert settings["shortIds"] == old_key["shortIds"]
-    assert settings["serverNames"] == ["nl-2.example.com", "www.example.net"]
+    assert settings["serverNames"] == ["nl-2.example.com"], "no old name, no foreign SNI (K50)"
     assert {i["tag"] for i in own["inbounds"]} == {"VLESS-REALITY-NL-2", "HY2-NL-2"}
     running = node_of(panel, "nl-2")["configProfile"]["activeInbounds"]
     assert {i["uuid"] for i in running} == {i["uuid"] for i in own["inbounds"]}
@@ -216,7 +223,9 @@ def test_the_node_gets_its_own_profile_and_the_shared_one_stays():
     assert seen(term, t("fix.own_profile.warning", node="nl-2", shared="NL-1",
                         profile="KERBEROS NL-2"))  # fmt: skip
     run = run_of(app)
-    assert run["pending"][0]["profileUuid"] == own["uuid"]
+    assert run["pending"] == [], "nothing to finalize (K50)"
+    [made] = [c for c in run["changes"] if c["fixId"] == "self_steal.own_profile"]
+    assert made["details"]["profileUuid"] == own["uuid"]
     assert "DEMO_KEY" not in json.dumps(run)
 
 

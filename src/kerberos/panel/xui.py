@@ -53,6 +53,9 @@ NODES = "panel/api/nodes/list"
 ADD_NODE = "panel/api/nodes/add"
 # K39: an inbound made on a node through this panel, and a Reality key pair it makes.
 ADD_INBOUND = "panel/api/inbounds/add"
+# K50: the inbound a failed «Свой домен» of a new reserve leaves goes (v3.12: the panel drops
+# it from its balancers and clients and pushes the removal to its node).
+DEL_INBOUND = "panel/api/inbounds/del/{id}"
 NEW_X25519 = "panel/api/server/getNewX25519Cert"
 CLIENTS = "panel/api/clients/list"
 BULK_ATTACH = "panel/api/clients/bulkAttach"
@@ -233,6 +236,10 @@ class XuiClient:
             if not isinstance(body.get(key), str):
                 body[key] = json.dumps(body.get(key) or {}, ensure_ascii=False)
         return xui_model.inbound(self.request("POST", ADD_INBOUND, body))
+
+    def del_inbound(self, ident: int) -> None:
+        """K50: an inbound KERBEROS made goes away; with a node the panel removes it there."""
+        self.request("POST", DEL_INBOUND.format(id=int(ident)))
 
     def new_x25519(self) -> dict:
         """K39: a fresh Reality key pair from the panel: {privateKey, publicKey}."""

@@ -29,6 +29,7 @@ FIX_AREA = {
     "reserve": "domain",
     "xui.reserve": "domain",  # K37: the reserve of 3x-ui, a balancer of the subscription
     "xui.sub_names": "domain",  # K47: its names and probe
+    "reality.own_names": "domain",  # K50: foreign names out of Reality
     "access.admin_keys": "access",
     "ssh.key_only": "access",
     "fail2ban.sshd": "access",

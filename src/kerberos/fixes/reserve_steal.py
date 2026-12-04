@@ -6,9 +6,8 @@ server (the agent's `self_steal.site`); its Reality inbound is changed through t
 which pushes it to the node, as `xui.reality` changes the main's. A node of 3x-ui refuses a
 pushed REALITY target on loopback or a private address (v3.12, inbound_push_guard.go), so
 the site listens on the reserve's own public IPv4 there, closed to everyone else by nft
-(K45). An inbound KERBEROS made in this very run has no clients with old links: only the
-domain is left in its names, and there is nothing to finalize. Otherwise the old names stay
-for a day, until `kerberos finalize`.
+(K45). Only the domain is left in its names (K50): no old name, no foreign SNI, nothing
+to finalize.
 """
 
 from __future__ import annotations
@@ -17,7 +16,8 @@ import random
 from types import SimpleNamespace
 from typing import Any, Optional
 
-from kerberos.fixes.self_steal import FINALIZE_AFTER, StepFailed
+from kerberos.fixes.model import ROLLBACK_FAILED
+from kerberos.fixes.self_steal import StepFailed
 from kerberos.fixes.xui_self_steal import SelfStealXui, is_reality
 
 
@@ -96,8 +96,58 @@ class ReserveSteal(SelfStealXui):
             self.engine.finish(change, "failed", "no_reality")
             raise StepFailed("no_reality")
         self.port = int(item["port"])
-        self.point(change, [item], keep_old=not self.fresh, target=target)
+        self.point(change, [item], target=target)
         return change
+
+    def fail(self, code: str) -> None:
+        """K50: a reserve without its own site does not stay. The inbound `xui.reserve` of
+        this run made for it would point at a site that is gone: that change goes back too,
+        and the inbound goes from the panel and the node. Only after a clean undo here and
+        of `xui.reserve`: else `kerberos rollback` finds them in place."""
+        super().fail(code)
+        if not self.clean:
+            return
+        ident, fresh = reserve_inbound(self.engine.run, self.item)
+        if not fresh:
+            return
+        change = next((c for c in self.engine.run.get("changes") or []
+                       if c.get("fixId") == "xui.reserve"
+                       and c.get("state") in ("applied", "confirmed")
+                       and ((c.get("params") or {}).get("newServer") or {}).get("node")
+                       == self.item.node_uuid
+                       and (c.get("details") or {}).get("inboundCreated") == ident),
+                      None)  # fmt: skip
+        if change is None:
+            return
+        self.drop_reserve(change, int(ident), code)
+
+    def drop_reserve(self, change: dict, ident: int, code: str) -> None:
+        from kerberos.fixes.panel_changes import undo
+        from kerberos.panel.errors import PanelError
+
+        item = next((i for i in self.engine.queue if i.fix_id == "xui.reserve"
+                     and (i.params.get("newServer") or {}).get("node") == self.item.node_uuid),
+                    None)  # fmt: skip
+        try:
+            error = undo(self.client, change, ask=self.engine.ask_undo)
+        except Exception as exc:  # noqa: BLE001 - the reserve change then stays, as it is
+            self.engine.store.log(self.engine.run, f"xui.reserve: internal error "
+                                                   f"{type(exc).__name__}")  # fmt: skip
+            error = "internal_error"
+        if not self.engine.settle(change, code, error):
+            self.clean = False
+            if item is not None:
+                self.engine.event("check", item, "failed", ROLLBACK_FAILED)
+            return
+        try:
+            self.client.del_inbound(ident)
+            change["details"]["inboundDeleted"] = ident
+        except PanelError as exc:
+            change["details"]["inboundDeleteError"] = exc.code
+        self.engine.save()
+        if item is not None:
+            self.engine.failed += 1
+            self.engine.event("check", item, "rolled_back", code)
 
     def site(self) -> None:
         """The stub site on the reserve's public IPv4 (K45), the rest as on the main."""
@@ -122,18 +172,3 @@ class ReserveSteal(SelfStealXui):
         except Exception:  # noqa: BLE001 - the findings below then use what was read before
             pass
         self.judge(data)
-
-    def pending(self, change: Any) -> Optional[dict]:
-        if self.fresh:
-            return None
-        due = self.env.clock.now() + FINALIZE_AFTER
-        return {
-            "changeId": change["changeId"],
-            "action": "finalize",
-            "due": due.strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "panel": "3x-ui",
-            "inbounds": change["details"]["inbounds"],
-            "domain": self.domain,
-            "nodeUuid": self.node.uuid,
-            "nodeName": self.address,
-        }

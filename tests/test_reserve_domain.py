@@ -1,6 +1,9 @@
 """K44: the reserve server of 3x-ui gets «Свой домен» as the main has (tech.md §7.6 «Свой
 домен резерва»): the domain is asked when the reserve is chosen, the agent puts the stub site
-and certificate there, and its Reality points at them through this panel."""
+and certificate there, and its Reality points at them through this panel. K50: a reserve
+KERBEROS sets up has its own domain from the start (see test_k50_reserve)."""
+
+import copy
 
 from helpers import flat, seen, typed
 from test_one_button import CHOOSE, GO, LOGIN, OUT, PANEL, titled
@@ -10,7 +13,6 @@ from test_xui_flow import ROLLBACK, last_run
 from kerberos.agent import AGENT_VERSION
 from kerberos.copy import t
 from kerberos.demo.xui import RESERVE_IP
-from kerberos.fixes import xui_reserve
 from kerberos.flow import EXIT_OK
 from kerberos.nodes import fake_reserve
 from kerberos.panel.xui_fake import reaches_host
@@ -21,13 +23,25 @@ DOMAIN = "mp4.example.com"
 ASK = typed(DOMAIN) + ["enter"]  # the domain of the reserve, asked right after its key
 UUID = record_uuid(RESERVE_IP)
 STUB = f"{RESERVE_IP}:8445"  # K45: the site on the reserve's own IPv4, closed outside by nft
+FOREIGN = "www.example.net"
 
 
 def domain_app(keys, dns=True, **kwargs):
-    app, term = server_app(keys, **kwargs)
+    app, term = server_app(keys, dns=dns, **kwargs)
     if dns:
         app.env.prober.dns[DOMAIN] = [RESERVE_IP]
     return app, term
+
+
+def behind_foreign_site(app):
+    """A reserve set up before K50, behind a foreign site: its Reality, in the panel and as
+    the node runs it, points at that site."""
+    panel = app.env.xui_transport
+    item, _ = reserve_inbound(app)
+    stream = panel.stream(item["id"])
+    stream["realitySettings"].update(target=f"{FOREIGN}:443", serverNames=[FOREIGN])
+    panel.node_applied[item["id"]] = copy.deepcopy(stream)
+    return item
 
 
 def reserve_inbound(app):
@@ -64,23 +78,7 @@ def test_the_reserve_is_asked_its_domain_and_gets_it():
     assert found and all(f["ok"] for f in found)
 
 
-def test_esc_keeps_the_foreign_site():
-    app, _term = domain_app(NEW + GO + PANEL + OUT)
-    assert app.run("fix") == EXIT_OK
-    _item, reality = reserve_inbound(app)
-    site = xui_reserve.reality_site(RESERVE_IP)
-    assert reality["target"] == f"{site}:443" and not steals(app)
-
-
-def test_without_dns_the_domain_waits_and_the_reserve_goes_on():
-    app, term = domain_app(TO_DOMAIN + ASK + WHOIS + GO + PANEL + OUT, dns=False)
-    assert app.run("fix") == EXIT_OK
-    assert not steals(app)
-    assert seen(term, f"A {DOMAIN} → {RESERVE_IP}")
-    assert change_of(app)["state"] == "applied"
-
-
-def test_rollback_takes_the_reserve_back_to_the_foreign_site():
+def test_rollback_takes_the_site_off_the_reserve():
     app, _term = domain_app(TO_DOMAIN + ASK + WHOIS + GO + PANEL + OUT)
     assert app.run("fix") == EXIT_OK
     app.env.terminal.feed(*ROLLBACK)
@@ -102,26 +100,37 @@ def test_rollback_goes_on_when_the_reserve_inbound_is_gone():
     assert reserve_node(app).state.get("site") is None
 
 
-AGAIN = CHOOSE + LOGIN + ["enter"]  # S2, S4: the start screen asks the reserve's domain next
+AGAIN = CHOOSE + LOGIN + ["enter"]  # S2, S4: the start screen asks the main's domain next
+MOVE = AGAIN + ["esc"] + ASK + GO + OUT  # no domain for the main; the reserve's is asked
 
 
-def test_a_reserve_in_place_is_found_and_moved_with_its_old_names_for_a_day():
+def in_place_run():
+    """A second run on a reserve that stood behind a foreign site since before K50."""
     app, term = domain_app(NEW + GO + PANEL + OUT)
     assert app.run("fix") == EXIT_OK
-    site = xui_reserve.reality_site(RESERVE_IP)
+    behind_foreign_site(app)
     term.frames.clear()
-    app.env.terminal.feed(*(AGAIN + ["esc"] + ASK + GO + OUT))
+    app.env.terminal.feed(*MOVE)
+    return app, term
+
+
+def test_a_reserve_in_place_is_found_and_moved_to_its_own_site_only():
+    """K50: no foreign name stays next to the domain, so there is nothing to finalize."""
+    app, term = in_place_run()
     assert app.run("fix") == EXIT_OK
-    _item, reality = reserve_inbound(app)
-    assert reality["target"] == STUB
-    assert reality["serverNames"] == [DOMAIN, site]
-    [due] = [p for p in last_run(app)["pending"] if p.get("nodeUuid") == UUID]
-    assert due["domain"] == DOMAIN and due["nodeName"] == RESERVE_IP
+    assert seen(term, t("start.domain.ask")[:40]), "a reserve in place: the plain question"
+    item, reality = reserve_inbound(app)
+    assert reality["target"] == STUB and reality["serverNames"] == [DOMAIN]
+    assert app.env.xui_transport.node_stream(item["id"])["realitySettings"]["target"] == STUB
+    assert not [p for p in last_run(app)["pending"] if p.get("nodeUuid") == UUID]
+    found = [f for f in last_run(app)["findingsAfter"] if f["checkId"] == "xui.reserve_sni"]
+    assert found and all(f["ok"] for f in found)
 
 
 def test_the_check_finds_a_reserve_behind_a_foreign_site():
     app, term = domain_app(NEW + GO + PANEL + OUT)
     assert app.run("fix") == EXIT_OK
+    behind_foreign_site(app)
     term.frames.clear()
     app.env.terminal.feed(*(AGAIN[:-1] + ["enter", "q", "enter"]))
     app.run("check")
@@ -145,7 +154,7 @@ def test_the_detailed_plan_has_the_reserves_domain_row():
     assert DOMAIN in screen and RESERVE_IP in screen
 
 
-def test_an_agent_that_puts_the_site_on_loopback_changes_nothing_on_the_reserve(monkeypatch):
+def test_an_agent_that_puts_the_site_on_loopback_takes_the_new_reserve_back(monkeypatch):
     site = fake_reserve.apply_site
 
     def old_agent(node, params, change_id):  # an agent before 0.15: no `listen`, loopback
@@ -156,11 +165,15 @@ def test_an_agent_that_puts_the_site_on_loopback_changes_nothing_on_the_reserve(
     monkeypatch.setattr(fake_reserve, "apply_site", old_agent)
     app, _term = domain_app(TO_DOMAIN + ASK + WHOIS + GO + PANEL + OUT)
     app.run("fix")
-    [site_change] = steals(app)  # the panel is not touched
+    [site_change] = steals(app)  # the panel is not touched by the reserve's own domain
     assert site_change["state"] == "rolled_back" and site_change["error"] == "check_failed"
     assert reserve_node(app).state.get("site") is None
-    _item, settings = reserve_inbound(app)
-    assert settings["target"] == f"{xui_reserve.reality_site(RESERVE_IP)}:443"
+    # K50: without its site the reserve made in this run goes, its inbound too
+    reserve = change_of(app)
+    assert reserve["state"] == "rolled_back" and reserve["error"] == "check_failed"
+    panel = app.env.xui_transport
+    assert reserve["details"]["inboundDeleted"] == reserve["details"]["inboundCreated"]
+    assert not [i for i in panel.inbounds if i.get("nodeId")] and panel.balancers == []
 
 
 def test_the_fake_node_refuses_a_target_that_reaches_itself_as_3x_ui_does():
@@ -183,12 +196,9 @@ def reserve_commands(app):
 
 
 def test_an_old_agent_on_the_reserve_is_updated_before_its_site():
-    app, term = domain_app(NEW + GO + PANEL + OUT)
-    assert app.run("fix") == EXIT_OK
+    app, _term = in_place_run()
     node = old_agent_on_reserve(app)
     app.env.transport.log.clear()
-    term.frames.clear()
-    app.env.terminal.feed(*(AGAIN + ["esc"] + ASK + GO + OUT))
     assert app.run("fix") == EXIT_OK
     assert node.agent_version == AGENT_VERSION
     assert app.env.state.node(UUID).agent == AGENT_VERSION
@@ -202,9 +212,8 @@ def test_an_old_agent_on_the_reserve_is_updated_before_its_site():
 
 
 def test_a_current_agent_on_the_reserve_is_left_as_it_is():
-    app, term = domain_app(NEW + GO + PANEL + OUT)
-    assert app.run("fix") == EXIT_OK
+    app, _term = in_place_run()
     app.env.transport.log.clear()
-    app.env.terminal.feed(*(AGAIN + ["esc"] + ASK + GO + OUT))
     assert app.run("fix") == EXIT_OK
+    assert [c for c in reserve_commands(app) if c.startswith("apply self_steal.site")]
     assert not [c for c in reserve_commands(app) if c.startswith("update ")]

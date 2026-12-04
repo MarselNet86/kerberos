@@ -12,8 +12,8 @@ from kerberos.demo.xui import RESERVE_IP
 from kerberos.fixes import plan as plan_module
 from kerberos.flow import EXIT_OK, EXIT_PARTIAL
 
-SECOND = AGAIN + ["esc", "esc"] + GO + OUT  # no domain for the main, none for the reserve
-TO_START = AGAIN + ["esc", "esc"]
+SECOND = AGAIN + ["esc"] + GO + OUT  # no domain for the main; the reserve has its own (K50)
+TO_START = AGAIN + ["esc"]
 
 
 def reserve_on(app, port, remark=None):
