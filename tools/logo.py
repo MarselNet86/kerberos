@@ -21,8 +21,8 @@ from kerberos.ui.logo import LOGO_ART  # noqa: E402
 
 RED = (229, 56, 59, 255)
 CLEAR = (0, 0, 0, 0)
-SCALE = 10  # screen pixels per half block: about 430 px wide
-PAD = 1  # half blocks of empty field around the mark
+SCALE = 40  # screen pixels per half block: sharp at full README width
+PAD = 0  # half blocks of empty field around the mark: none, the mark spans the page
 HALVES = {"▀": (1, 0), "▄": (0, 1), "█": (1, 1)}
 
 
