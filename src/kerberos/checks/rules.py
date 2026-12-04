@@ -764,6 +764,21 @@ def xui_reserve_missing(data: CheckInput) -> list[Finding]:
                     fix_id="xui.reserve" if fixable else None)]  # fmt: skip
 
 
+@check("xui.sub_names", "reserves", "low", "xui.sub_names", "fix", panels=("3x-ui",))
+def xui_sub_names(data: CheckInput) -> list[Finding]:
+    """K47: under the balancer of KERBEROS the configs in Happ carry the client's email (the
+    default template of names of 3x-ui v3.5+), or its probe is empty or the one KERBEROS
+    wrote before K47. The name of the main alone gives no finding: the fix sets it, and the
+    person may have named it back."""
+    reserve = (data.snapshot.panel_info or {}).get("reserve") or {}
+    names = reserve.get("names")
+    if not names:
+        return []
+    evidence = {"off": list(names["off"]), "renames": names["renames"]}
+    return [finding("xui.sub_names", "panel", not names["off"], evidence,
+                    fix_id="xui.sub_names" if names["writable"] else None)]  # fmt: skip
+
+
 @check("xui.ping_type", "scanning", "medium", "xui.ping_type", "fix", panels=("3x-ui",))
 def xui_ping_type(data: CheckInput) -> list[Finding]:
     """K33: Happ measures the delay with direct pings to the server's IP. 3x-ui sends it a

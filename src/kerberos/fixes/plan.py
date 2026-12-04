@@ -52,6 +52,8 @@ PANEL_ORDER = (
     "xui.sub_json",
     # K37: the reserve turns the JSON subscription on for Happ: after the rules of it.
     "xui.reserve",
+    # K47: the names and the probe of a balancer made in an earlier run
+    "xui.sub_names",
     # K46: after «Свой домен» of a reserve (xui.reserve + 0.5), which checks on the old port.
     "xui.reality_port",
     "panel.portal",
@@ -96,10 +98,11 @@ IMPLEMENTED = {
     "xui.xray_template",
     "xui.reserve",
     "xui.reality_port",
+    "xui.sub_names",
 }
-# Low risk, yet marked by default: the 3x-ui panel on an IP (K31) and the owner's config of
-# the server (K35), which the owner wants in place at once.
-OWNER_MARKS = {"xui.panel_hide", "xui.xray_template"}
+# Low risk, yet marked by default: the 3x-ui panel on an IP (K31), the owner's config of the
+# server (K35) and the names and probe of the reserve (K47), which the owner wants at once.
+OWNER_MARKS = {"xui.panel_hide", "xui.xray_template", "xui.sub_names"}
 # K36: KERBEROS's own client routing of before K36 is brought up to date: nothing of the
 # person's is replaced, so the row is marked whatever its risk.
 OWN_CONFIG_CHECKS = {"sub.ipcheck", "xui.sub_ipcheck"}

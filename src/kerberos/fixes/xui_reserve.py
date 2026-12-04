@@ -110,12 +110,17 @@ def has_reserve(balancers: Optional[list[dict]], main_ids: list[int],
 
 
 def summary(inbounds: list[dict], node_inbounds: list[dict], nodes: list[dict],
-            balancers: Optional[list[dict]], writable: bool) -> Optional[dict]:  # fmt: skip
-    """What the check and the plan need; None: no main inbound to stand in for."""
+            balancers: Optional[list[dict]], writable: bool,
+            view: Optional[dict] = None) -> Optional[dict]:  # fmt: skip
+    """What the check and the plan need; None: no main inbound to stand in for. `view`: the
+    settings the API read (K47: the template of names and the probe), None: not read."""
+    from kerberos.fixes import xui_names
+
     main = mains(inbounds)
     if not main:
         return None
     return {
+        "names": xui_names.summary(inbounds, node_inbounds, balancers, view if writable else None),
         "supported": balancers is not None,  # v3.7+
         "writable": writable and balancers is not None,
         "mains": [i["id"] for i in main],
@@ -188,7 +193,10 @@ def matches_happ(regex: str) -> bool:
 
 def wanted_settings(view: dict, probe: dict) -> dict:
     """What the settings get; what the person set of their own stays: a regex is joined,
-    their probe and their JSON routing profile are kept."""
+    their probe, their template of names and their JSON routing profile are kept. The
+    probe and the template of names are K47's (xui_names)."""
+    from kerberos.fixes import xui_names
+
     changes: dict = {}
     if not truthy(view.get("subJsonEnable")):
         changes["subJsonEnable"] = True
@@ -199,10 +207,7 @@ def wanted_settings(view: dict, probe: dict) -> dict:
         changes["subJsonUserAgentRegex"] = HAPP_REGEX
     elif not matches_happ(regex):
         changes["subJsonUserAgentRegex"] = f"(?:{regex})|(?i:\\bhapp\\b)"
-    if "subJsonObservatory" in view and not str(view.get("subJsonObservatory") or "").strip():
-        changes["subJsonObservatory"] = json.dumps(
-            {"destination": probe["destination"], "interval": probe["interval"]}
-        )
+    changes.update(xui_names.settings_changes(view, probe))
     if not str(view.get("subJsonRoutingRules") or "").strip() and "subJsonRules" in view:
         rules = parse_json_rules(str(view.get("subJsonRules") or ""))
         if rules is not None:
@@ -468,6 +473,12 @@ def write(client: Any, change: dict, save: Callable[[], None],
     row = client.create_balancer(fields)
     details["balancer"] = row["id"]
     save()
+    # K47: the main is «KERBEROS основной» in the subscription, next to the reserve and «авто»
+    from kerberos.fixes import xui_names
+
+    here = client.inbounds()
+    details["names"] = {}
+    xui_names.put_names(client, details["names"], save, xui_names.renames(here, row), here)
     return None
 
 
@@ -487,16 +498,22 @@ def matches(client: Any, change: dict) -> bool:
         return False
     emails = set(load_snapshot(details.get("attachedPath")) or [])
     on = {c["email"] for c in client.clients() if params["reserve"] in c["inboundIds"]}
-    return emails <= on
+    from kerberos.fixes.xui_names import names_match
+
+    return emails <= on and names_match(client, details.get("names") or {})
 
 
 def undo(client: Any, change: dict,
          ask: Optional[Callable[[str], bool]] = None) -> Optional[str]:  # fmt: skip
     """Only what KERBEROS made goes back: its balancer, the clients it attached, the old
     values of the settings it wrote. A balancer or settings edited since: diff, question."""
+    from kerberos.fixes.xui_names import restore_names
     from kerberos.panel.xui import SettingsTooOld
 
     details, params = change["details"], change["params"]
+    refusal = restore_names(client, details.get("names") or {}, ask)
+    if refusal:
+        return refusal
     ident = details.get("balancer")
     if ident is not None:
         row = next((b for b in client.balancers() or [] if b["id"] == ident), None)

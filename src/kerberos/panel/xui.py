@@ -349,6 +349,7 @@ class XuiClient:
         unlike the table, the read has every key of this release, defaults included, so a
         key there means the feature is there. None: a panel known to be older than v3.2
         (its read carries the secrets: not asked at all), or one that refused."""
+        from kerberos.fixes import xui_names
         from kerberos.fixes.xui_subscription import KEYS, may_read
 
         if not may_read(version):
@@ -357,7 +358,7 @@ class XuiClient:
             view = self.settings()
         except (SettingsTooOld, PanelError):
             return None
-        return {key: view[key] for key in KEYS if key in view}
+        return {key: view[key] for key in (*KEYS, *xui_names.KEYS) if key in view}
 
     def xray_template(self) -> dict:
         """K35: the Xray template of this server and the outbound test URL (v3.0+, None
@@ -411,6 +412,7 @@ class XuiClient:
 
         # K34: a version `x-ui -v` did not tell is v3 when the session has a CSRF token.
         info = {**(location.info or {}), "csrf": self.csrf is not None}
+        read = None
         if info.get("routing") is not None:
             # K33: what the API reads is current (the table at S2 may be stale after a fix)
             # and tells which settings this release has.
@@ -418,14 +420,15 @@ class XuiClient:
             info["routing"] = with_settings(info["routing"], read)
         info["xray"] = self.xray_summary(xui_model.is_v3(location.version, info["csrf"]))
         inbounds = self.inbounds()
-        info["reserve"] = self.reserve_summary(inbounds, (info.get("routing") or {}))
+        info["reserve"] = self.reserve_summary(inbounds, (info.get("routing") or {}), read)
         from kerberos.fixes.xui_port import main_summary
 
         info["port443"] = main_summary(inbounds)  # K46: Reality of this server on 443
         return xui_model.snapshot(location.version, inbounds, address, name,
                                   info, location.panel_domain, self.online())  # fmt: skip
 
-    def reserve_summary(self, inbounds: list[dict], routing: dict) -> Optional[dict]:
+    def reserve_summary(self, inbounds: list[dict], routing: dict,
+                        view: Optional[dict] = None) -> Optional[dict]:  # fmt: skip
         """K37: what the reserve check and plan need, read only. A panel without nodes or
         balancers (before v3.0, v3.7) answers 404: none of them."""
         from kerberos.fixes.xui_reserve import summary
@@ -441,7 +444,8 @@ class XuiClient:
         nodes = read(self.nodes) or []
         node_inbounds = self.node_inbounds() if nodes else []
         balancers = read(self.balancers)
-        return summary(inbounds, node_inbounds, nodes, balancers, bool(routing.get("writable")))
+        return summary(inbounds, node_inbounds, nodes, balancers, bool(routing.get("writable")),
+                       view)  # fmt: skip
 
     def xray_summary(self, writable: bool) -> Optional[dict]:
         """K35: what the checks need of the Xray template; None: the panel did not give it.
