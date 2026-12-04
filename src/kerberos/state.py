@@ -13,6 +13,7 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Optional
 
@@ -30,6 +31,13 @@ RESERVE_PREFIX = "reserve:"  # K39: the uuid of a 3x-ui reserve server in nodes.
 def reserve_address(uuid: str) -> str:
     """The address of a reserve server's record, "" for a node of the panel."""
     return uuid[len(RESERVE_PREFIX) :] if uuid.startswith(RESERVE_PREFIX) else ""
+
+
+SESSION_KEYS = ("name", "value", "host", "loggedAt", "expires")  # xui.session (K51)
+
+
+def parse_utc(value: str) -> datetime:
+    return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
 
 
 UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
@@ -87,6 +95,10 @@ class State:
     @property
     def panel_token(self) -> Path:
         return self.root / "panel.token"
+
+    @property
+    def xui_session_file(self) -> Path:
+        return self.root / "xui.session"
 
     @property
     def runs(self) -> Path:
@@ -187,6 +199,35 @@ class State:
             return
         self.ensure()
         self.write_private(self.panel_token, json.dumps({"uuid": uuid}) + "\n")
+
+    # -- xui.session (K51) -------------------------------------------------------
+    def read_xui_session(self, host: str, now: datetime) -> Optional[dict]:
+        """The cookie of the 3x-ui session a password login left (§5.4, K51), for this host
+        and before its time; a file past its time goes. None: sign in with the password."""
+        try:
+            data = json.loads(self.xui_session_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(data, dict) or not all(
+            isinstance(data.get(k), str) and data[k] for k in SESSION_KEYS
+        ):
+            return None
+        try:
+            expires = parse_utc(data["expires"])
+        except ValueError:
+            return None
+        if expires <= now:
+            self.forget_xui_session()
+            return None
+        return data if data["host"] == host else None
+
+    def write_xui_session(self, data: dict) -> None:
+        self.ensure()
+        self.write_private(self.xui_session_file,
+                           json.dumps({k: data[k] for k in SESSION_KEYS}) + "\n")  # fmt: skip
+
+    def forget_xui_session(self) -> None:
+        self.xui_session_file.unlink(missing_ok=True)
 
     # -- answers.json (K25) -----------------------------------------------------
     def answers(self) -> dict:

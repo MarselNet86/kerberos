@@ -17,6 +17,7 @@ import http.cookiejar
 import json
 import socket
 import ssl
+import time
 import urllib.error
 import urllib.request
 from typing import Any, Optional
@@ -61,6 +62,7 @@ CLIENTS = "panel/api/clients/list"
 BULK_ATTACH = "panel/api/clients/bulkAttach"
 BULK_DETACH = "panel/api/clients/bulkDetach"
 BALANCERS = "panel/api/sub-balancers"
+SESSION_COOKIE = "3x-ui"  # web.go: sessions.Sessions("3x-ui", cookie store)
 
 
 class SettingsTooOld(Exception):
@@ -96,6 +98,30 @@ class XuiSession:
         except (socket.timeout, TimeoutError, ConnectionError, OSError) as exc:
             raise NoResponse(str(exc)) from exc
 
+    # -- the saved session (K51) -----------------------------------------------
+    def export(self, host: str) -> Optional[dict]:
+        """The session cookie the panel at `host` gave: {name, value, maxAge}; maxAge in
+        seconds from now, None when the panel set no expiry."""
+        for cookie in self.jar:
+            if cookie.name == SESSION_COOKIE and cookie.domain.lstrip(".") == host:
+                left = None if cookie.expires is None else max(0, cookie.expires - int(time.time()))
+                return {"name": cookie.name, "value": cookie.value, "maxAge": left}
+        return None
+
+    def resume(self, host: str, saved: dict) -> None:
+        """The saved cookie goes back into the jar, for `host` only and every path: the
+        panel checks its signature and age, not the path (a moved panel keeps it)."""
+        self.jar.set_cookie(http.cookiejar.Cookie(
+            0, saved["name"], saved["value"], None, False, host, False, False, "/", True,
+            False, None, True, None, None, {"HttpOnly": ""},
+        ))  # fmt: skip
+
+    def drop(self, host: str) -> None:
+        """The panel did not let the saved cookie in: it leaves the jar."""
+        for cookie in list(self.jar):
+            if cookie.name == SESSION_COOKIE and cookie.domain.lstrip(".") == host:
+                self.jar.clear(cookie.domain, cookie.path, cookie.name)
+
 
 class XuiClient:
     def __init__(
@@ -112,6 +138,7 @@ class XuiClient:
         # K48: what the journal says KERBEROS made here (its balancers, the names it gave);
         # the screen that opens the panel knows the journal and sets it.
         self.marks: Any = lambda: {}
+        self.session_until: Optional[str] = None  # K51: signed in with the saved cookie
 
     # -- transport -----------------------------------------------------
     def request(self, method: str, path: str, body: Optional[dict] = None,
