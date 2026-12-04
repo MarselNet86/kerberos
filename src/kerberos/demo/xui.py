@@ -23,7 +23,8 @@ XUI_IP = "203.0.113.50"
 RESERVE_IP = "203.0.113.60"  # K39: a clean server «Добавить резервный сервер…» can take
 XUI_NAME = "vpn-1"
 XUI_VERSION = "3.11.0"
-XUI_DOMAIN = "vpn.example.com"  # free for self-steal in the demo: A points to XUI_IP
+# Free for self-steal in the demo: A points to XUI_IP; no telling word in it (K53).
+XUI_DOMAIN = "home.example.com"
 FOREIGN_SNI = "www.example.net"
 SETTINGS = {
     "webListen": "",

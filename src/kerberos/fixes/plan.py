@@ -235,18 +235,13 @@ def build_plan(
         facts = (data.nodes[0].facts or {}) if data.nodes else {}
         taken = {i.params.get("port") for i in items.values() if i.fix_id == "ssh.port"}
         port = None
-        # Port and path move only when the panel is exposed; on an IP alone only the
-        # domain changes (K31). XUI_PORT pins the port: only the path moves then.
-        exposed = "xui.panel_exposed" in hide.checks
-        while exposed and not info.get("envPort") and port in (None, *taken):
+        # XUI_PORT pins the port: only the path moves then. K53: the panel no longer moves
+        # onto the domain of Reality; it keeps its own name or IP.
+        while not info.get("envPort") and port in (None, *taken):
             port = choose_port(facts, rng)
-        known = xui_domain(data)
-        # Without a new port, a path to add or a domain the panel has nothing to move to:
-        # the row waits for «Свой домен» instead of offering an empty move (K31 lab).
-        hide.params = {"port": port, "domain": known, "knownDomain": known,
-                       "movesPath": not info.get("secretPath")}  # fmt: skip
-        if idle_panel(hide):
-            hide.blocked = "need_domain"
+        hide.params = {"port": port, "movesPath": not info.get("secretPath")}
+        if not (port or hide.params["movesPath"]):
+            del items[hide.key]  # nothing to move: no empty row on every run (K31 lab)
     links = items.get(("panel", "xui.links_domain"))
     if links is not None:
         steal = next((i for i in items.values() if i.fix_id == "self_steal"), None)
@@ -492,21 +487,22 @@ def self_steal_blocker(data: CheckInput, node) -> Optional[str]:
 
 
 def xui_domain(data: CheckInput) -> Optional[str]:
-    """K31: a domain the 3x-ui server has already: the panel's, or the name its Reality
-    shows first, when it resolves to the server's IPv4 (§7.6)."""
+    """K31: a domain the 3x-ui server has already: the name its Reality shows first, when it
+    resolves to the server's IPv4 (§7.6). K53: never the panel's own domain, nor a name with
+    a telling word: client links on it would give the server away as Reality would."""
     from kerberos.checks import is_ip
+    from kerberos.domain_rule import panel_names, refused
 
     node = data.nodes[0] if data.nodes else None
     ip = node.ipv4 if node else None
     if not ip or data.snapshot.kind != "3x-ui":
         return None
-    names = [data.snapshot.panel_domain or ""]
-    # K38: the domain of the panel's certificate, when webDomain is empty (the installer).
-    names.append(str((data.snapshot.panel_info or {}).get("certDomain") or ""))
-    names += [h.sni for h in data.snapshot.hosts if not h.is_disabled and h.sni]
-    for name in names:
-        name = name.lower().rstrip(".")
-        if name and not is_ip(name) and data.resolves_to(name, [ip]):
+    panels = panel_names(data.snapshot)
+    for host in data.snapshot.hosts:
+        name = (host.sni or "").lower().rstrip(".")
+        if host.is_disabled or not name or is_ip(name) or refused(name, panels):
+            continue
+        if data.resolves_to(name, [ip]):
             return name
     return None
 
@@ -554,23 +550,6 @@ def follow_admin_key(items: list[PlanItem]) -> None:
             admin.selected = any(item.selected for item in needing)
 
 
-def follow_xui_domain(items: list[PlanItem]) -> None:
-    """K31, S7: the 3x-ui panel moves to the domain «Свой домен» gives the server, once its
-    DNS matches; otherwise to the domain the server had already (or to none)."""
-    hide = next((i for i in items if i.fix_id == "xui.panel_hide"), None)
-    if hide is None:
-        return
-    steal = next((i for i in items if i.fix_id == "self_steal"), None)
-    if steal is not None and steal.selected and steal.params.get("dns") == "ok":
-        hide.params["domain"] = steal.params.get("domain")
-    else:
-        hide.params["domain"] = hide.params.get("knownDomain")
-    if idle_panel(hide):
-        hide.blocked, hide.selected = "need_domain", False
-    elif hide.blocked == "need_domain":
-        hide.blocked, hide.selected = None, True
-
-
 def reserve_domain_row(items: list[PlanItem], item: PlanItem) -> Optional[PlanItem]:
     """K50: the row of «Свой домен» of the new reserve server `xui.reserve` sets up."""
     node = (item.params.get("newServer") or {}).get("node")
@@ -599,9 +578,3 @@ def follow_xui_reserve(items: list[PlanItem]) -> None:
             item.selected = False
         elif before is None and item.blocked is None:
             item.selected = True
-
-
-def idle_panel(hide: PlanItem) -> bool:
-    """The panel row with nothing to do: no new port, its secret path in place, no domain."""
-    params = hide.params
-    return not (params.get("port") or params.get("movesPath", True) or params.get("domain"))

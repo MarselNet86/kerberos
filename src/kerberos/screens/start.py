@@ -124,10 +124,9 @@ def start_body(app: App, session: Session, items: list[PlanItem], state: dict) -
     names = {n.uuid: n.name for n in session.snapshot.nodes}
     numbers = counts(findings, names)
     follow_admin_key(items)
-    from kerberos.fixes.plan import follow_xui_domain, follow_xui_reserve
+    from kerberos.fixes.plan import follow_xui_reserve
     from kerberos.fixes.xui_subscription import follow as follow_xui_routing
 
-    follow_xui_domain(items)
     follow_xui_reserve(items)
     follow_xui_routing(items)
     tasks = tasks_of(items)

@@ -513,12 +513,10 @@ def test_whole_rollback_on_3x_ui_after_a_panel_move_and_a_self_steal():
     run, change = portal_change(app, "xui.panel_hide")
     assert any(c["fixId"] == "xui.reality" and c["state"] == "applied" for c in run["changes"])
     settings = app.env.host.databases[XUI_DB]
-    # K31: the panel follows the server to its domain, with that domain's certificate.
-    assert settings["webDomain"] == XUI_DOMAIN == app.env.xui_transport.domain
-    assert settings["webCertFile"] == f"/etc/letsencrypt/live/{XUI_DOMAIN}/fullchain.pem"
-    assert change["details"]["web"] == {"webDomain": "", "webCertFile": "", "webKeyFile": ""}
-    hook = app.env.host.files[portal.XUI_HOOK]
-    assert f"*/live/{XUI_DOMAIN})" in hook and app.env.host.modes[portal.XUI_HOOK] == 0o755
+    # K53: the panel keeps its own name or IP; it no longer follows Reality onto its domain.
+    assert settings["webDomain"] == "" and app.env.xui_transport.domain is None
+    assert settings["webCertFile"] == "" and "web" not in change["details"]
+    assert portal.XUI_HOOK not in app.env.host.files
     login = typed("admin") + ["enter"] + typed("pw") + ["enter"]
     app.env.terminal.feed("enter", "enter", "enter", *login, "x")
     assert app.run("rollback") == EXIT_OK

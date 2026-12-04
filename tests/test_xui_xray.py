@@ -468,10 +468,10 @@ def test_one_button_puts_the_rules_into_the_json_subscription_and_rollback_takes
 
 
 def test_the_json_rules_say_what_the_happ_profile_says():
-    rules = xui_routing.full_json_rules(["vpn.example.com"])
+    rules = xui_routing.full_json_rules(["home.example.com"])
     assert xui_routing.json_rules_ru_direct(json.dumps(rules))
     [block] = [r for r in rules if r["outboundTag"] == "block"]
-    profile = xui_routing.full_profile(["vpn.example.com"])
+    profile = xui_routing.full_profile(["home.example.com"])
     assert sorted(block["domain"]) == sorted(profile["BlockSites"]) == [
         "domain:max.ru", "domain:oneme.ru"]  # fmt: skip
     direct = {d for r in rules if r["outboundTag"] == "direct" for d in r.get("domain", [])}

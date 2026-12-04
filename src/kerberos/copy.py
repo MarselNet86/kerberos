@@ -628,6 +628,20 @@ TEXT: dict[str, str] = {
     "check.reality.foreign_sni.manual.foreign": (
         "уберите {foreign} из имён Reality в общем профиле: KERBEROS общий профиль не меняет"
     ),
+    # K53: Reality on the panel's domain or on a name with a telling word
+    "check.reality.panel_domain.title": "Reality на имени, которое выдаёт сервер: {names}",
+    "check.reality.panel_domain.threat": (
+        "Это имя видно в каждом подключении: домен панели или слово вроде vpn и panel выдают "
+        "сервер, а заблокируют домен панели — пропадёт и вход в панель"
+    ),
+    "check.reality.panel_domain.how": (
+        "KERBEROS переведёт Reality на новый домен со своим сайтом и сертификатом, старое имя "
+        "уйдёт сразу"
+    ),
+    "check.reality.panel_domain.manual": (
+        "переведите Reality на другой домен: не домен панели и без слов вроде vpn и panel в "
+        "начале имени; резерв KERBEROS переведёт сам, если добавить его из KERBEROS"
+    ),
     "check.xui.reserve_sni.title.foreign": (
         "В Reality резерва рядом со своим доменом чужое имя: {foreign}"
     ),
@@ -797,10 +811,9 @@ TEXT: dict[str, str] = {
     "check.xui.panel_ip.threat": (
         "Сертификат на IP от установщика живёт 6 дней, а панель на голом IP проще найти сканером"
     ),
-    "check.xui.panel_ip.how": "KERBEROS переводит панель на домен сервера с его сертификатом",
-    "check.xui.panel_ip.manual": (
-        "укажите домен панели и сертификат этого домена в настройках 3x-ui (меню x-ui: "
-        "SSL Certificate Management); KERBEROS делает это сам с 3x-ui v3.2"
+    "check.xui.panel_ip.how": (
+        "дайте панели свой домен, не домен Reality, и сертификат этого домена в настройках "
+        "3x-ui (меню x-ui: SSL Certificate Management)"
     ),
     "check.xui.panel_ip.short": "панель 3x-ui по IP",
     "check.xui.ip_only.title": "Ссылки клиентов ведут на IP сервера",
@@ -872,10 +885,8 @@ TEXT: dict[str, str] = {
     "check.xui.panel_tls.title": "Панель 3x-ui открыта без TLS",
     "check.xui.panel_tls.threat": "Логин и пароль к панели идут по сети открытым текстом",
     "check.xui.panel_tls.how": (
-        "KERBEROS переводит панель на домен сервера с сертификатом этого домена"
-    ),
-    "check.xui.panel_tls.manual": (
-        "в настройках 3x-ui укажите сертификат на домен (меню x-ui: SSL Certificate Management)"
+        "в настройках 3x-ui укажите сертификат на свой домен панели, не домен Reality (меню "
+        "x-ui: SSL Certificate Management)"
     ),
     "check.xui.panel_2fa.title": "Вход в панель 3x-ui без второго фактора",
     "check.xui.panel_2fa.threat": "Подобранный или утёкший пароль сразу открывает панель",
@@ -1401,6 +1412,15 @@ TEXT: dict[str, str] = {
     "plan.domain.hint": "A-запись домена должна указывать на {ip}",
     "plan.domain.hint.no_ip": "A-запись домена должна указывать на IP ноды",
     "plan.domain.invalid": "нужен домен вида node.example.com",
+    # K53: names Reality must not show in every ClientHello
+    "domain.refused.panel": (
+        "это домен панели: его видно в каждом подключении, а заблокируют — пропадёт и вход "
+        "в панель. Нужно другое имя, например {example}"
+    ),
+    "domain.refused.word": (
+        "в имени есть «{word}»: его видно в каждом подключении, и по нему сервер узнают. "
+        "Нужно другое имя, например {example}"
+    ),
     "plan.domain.none": "нужен домен",
     "plan.domain.wait": "Ждёт DNS: нужна запись {record}. Проверяю раз в 10 секунд.",
     "plan.renewals": "Продление сертификатов перейдёт на nginx: {names}",
@@ -1706,6 +1726,7 @@ TEXT: dict[str, str] = {
     "check.reality.foreign_sni.short": "Reality прикрыт чужим сайтом",
     "check.xui.reserve_sni.short": "резерв прикрыт чужим сайтом",
     "check.probe.no_sni.short": "чужой сертификат по IP",
+    "check.reality.panel_domain.short": "Reality на имени, которое выдаёт сервер",
     "check.node.no_profile.short": "нет профиля",
     "check.hy2.foreign_masquerade.short": "Hysteria2 прикрыт чужим сайтом",
     "check.profile.template.short": "непроверенный конфиг",
@@ -1751,7 +1772,6 @@ TEXT: dict[str, str] = {
     "plan.domain.enter": "d: ввести домен",
     "plan.domain.from.last": "домен из прошлого запуска",
     "plan.domain.from.node": "из адреса ноды в панели",
-    "plan.domain.from.panel": "из домена панели 3x-ui",
     "plan.domain.from.host": "из адреса хоста «{host}» в панели",
     "plan.domain.found": "Домен {domain} подставлен сам: {where}. d — другой домен",
     "plan.domain.record": "A-запись: {record}",
