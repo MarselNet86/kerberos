@@ -28,10 +28,13 @@ def test_screens_are_masked_demo_frames(tmp_path):
         assert "/Users/" not in text and "/home/" not in text and "/var/folders" not in text
 
 
-def test_readme_shows_the_screens_it_has():
+def test_readme_links_only_screens_that_exist():
+    """The README carries no screenshots since the owner's restyle (04.12); any it shows
+    must be one tools/screenshots.py makes, so masked."""
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     shown = set(re.findall(r"docs/screens/([\w-]+\.svg)", readme))
-    assert shown == {p.name for p in (ROOT / "docs" / "screens").glob("*.svg")}
+    assert shown <= {p.name for p in (ROOT / "docs" / "screens").glob("*.svg")}
+    assert (ROOT / "docs" / "logo.png").is_file()
 
 
 def test_the_video_scenario_keeps_its_scores():
