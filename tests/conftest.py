@@ -9,6 +9,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 for path in (ROOT / "vendor", ROOT / "src"):
     if str(path) not in sys.path:
@@ -21,6 +23,25 @@ _BEFORE = os.environ.get("TMPDIR")
 TEMP_ROOT = tempfile.mkdtemp(prefix="kerberos-tests-")
 tempfile.tempdir = TEMP_ROOT
 os.environ["TMPDIR"] = TEMP_ROOT
+
+
+def pytest_configure(config) -> None:
+    config.addinivalue_line(
+        "markers", "xui_session: the 3x-ui session cookie is kept between runs (K51)"
+    )
+
+
+@pytest.fixture(autouse=True)
+def _no_saved_xui_session(request, monkeypatch):
+    """Scenarios written before K51 sign in to 3x-ui with the password in every run; the
+    tests of the saved session (marked `xui_session`) keep the cookie, as a real run does."""
+    if request.node.get_closest_marker("xui_session") is not None:
+        return
+    try:
+        import kerberos.screens.panel as panel_screen
+    except ImportError:  # the agent tests on stand VMs have no app
+        return
+    monkeypatch.setattr(panel_screen, "SESSION_HOURS", 0)
 
 
 def pytest_unconfigure(config) -> None:

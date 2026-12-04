@@ -155,7 +155,12 @@ class FakeXui:
         self.accept_any_login = accept_any_login
         self.inbounds: list[dict] = []
         self.online_emails: list[str] = []
-        self.logged_in = False
+        # K51: the cookies this panel lets in (its secret signs them) and the one the jar of
+        # KERBEROS holds; a new process starts with an empty jar (`cookie = None`).
+        self.sessions: set = set()
+        self.cookie: Optional[str] = None
+        self.session_max_age = 360  # minutes, the panel's sessionMaxAge (web.go)
+        self.resumed: list = []  # hosts a saved cookie was put back for
         self.csrf: Optional[str] = None
         self.failures: dict = {}
         self.log: list[tuple[str, str, Any]] = []
@@ -228,6 +233,29 @@ class FakeXui:
                 if isinstance(xhttp.get(field), str) and xhttp[field]:
                     extra[field] = xhttp[field]
         return result
+
+    # -- the session cookie (K51) -----------------------------------------------
+    @property
+    def logged_in(self) -> bool:
+        return self.cookie is not None and self.cookie in self.sessions
+
+    def export(self, host: str) -> Optional[dict]:
+        if self.cookie is None:
+            return None
+        return {"name": "3x-ui", "value": self.cookie, "maxAge": self.session_max_age * 60}
+
+    def resume(self, host: str, saved: dict) -> None:
+        if saved.get("name") != "3x-ui":
+            raise ContractError(f"a cookie of another name: {saved.get('name')!r}")
+        self.resumed.append(host)
+        self.cookie = saved["value"]
+
+    def drop(self, host: str) -> None:
+        self.cookie = None
+
+    def end_sessions(self) -> None:
+        """The password changed (LoginEpoch) or the panel's secret: no old cookie works."""
+        self.sessions.clear()
 
     # -- the HTTP side -------------------------------------------------------
     def __call__(self, method: str, url: str, headers: dict, body: Optional[bytes],
@@ -865,7 +893,8 @@ class FakeXui:
             good = False
         if not good:
             return self._fail("Wrong username or password")
-        self.logged_in = True
+        self.cookie = secrets.token_hex(8)  # SetLoginUser: a fresh session cookie
+        self.sessions.add(self.cookie)
         self.csrf = None  # a new session gets a new token
         return self._ok(None)
 

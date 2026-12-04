@@ -632,9 +632,75 @@ def open_xui(app: App, location: Optional[PanelLocation]) -> Any:
 
         store = RunStore(app.env.state, app.env.clock)
         client.marks = lambda: marks(store.runs())  # K48: what KERBEROS made here
+    if resume_xui(app, client, location):
+        return location, client
     if not xui_login_form(app, client, location):
         return BACK
+    remember_xui(app, location)
     return location, client
+
+
+# K51: the cookie a password login left signs in later runs, as the owner asked («до 24ч»):
+# never past the panel's own sessionMaxAge, never past a day from the password login.
+SESSION_HOURS = 24
+# What the panel says when it does not let a cookie in: 401 to the API, 403, a login page.
+NOT_LET_IN = ("unauthorized", "forbidden", "bad_response", "bad_request")
+
+
+def xui_host(location: PanelLocation) -> str:
+    from urllib.parse import urlsplit
+
+    return (urlsplit(location.api).hostname or "").lower()
+
+
+def resume_xui(app: App, client: Any, location: PanelLocation) -> bool:
+    """K51 (§7.6 «Сохранённая сессия»): sign in with the saved cookie of this panel's host,
+    checked by reading the inbounds. Not let in: the file goes and S2 asks the password."""
+    state, transport, host = app.env.state, app.env.xui_transport, xui_host(location)
+    if state is None or not host or not hasattr(transport, "resume"):
+        return False
+    saved = state.read_xui_session(host, app.env.clock.now())
+    if saved is None:
+        return False
+    transport.resume(host, saved)
+    app.draw(t("s2.title"), Text(t("panel.connecting")))
+    try:
+        client.fetch_csrf()
+        client.inbounds()
+    except PanelError as exc:
+        if exc.code in NOT_LET_IN:
+            state.forget_xui_session()
+            transport.drop(host)
+            client.csrf = None
+        return False
+    # The file stays as the password login wrote it: the panel counts the age of its
+    # cookie from that login, so its expiry does not move.
+    client.session_until = saved["expires"]
+    return True
+
+
+def remember_xui(app: App, location: PanelLocation) -> None:
+    """The cookie of this password login goes to xui.session (0600), never the password:
+    until the panel's own expiry and at most a day from the login."""
+    from datetime import timedelta
+
+    state, transport, host = app.env.state, app.env.xui_transport, xui_host(location)
+    if state is None or not host or not hasattr(transport, "export"):
+        return
+    cookie = transport.export(host)
+    if not cookie or not cookie.get("value"):
+        return
+    now = app.env.clock.now()
+    until = now + timedelta(hours=SESSION_HOURS)
+    if cookie.get("maxAge") is not None:
+        until = min(until, now + timedelta(seconds=int(cookie["maxAge"])))
+    if until <= now:
+        state.forget_xui_session()
+        return
+    stamp = "%Y-%m-%dT%H:%M:%SZ"
+    state.write_xui_session({"name": cookie["name"], "value": cookie["value"], "host": host,
+                             "loggedAt": now.strftime(stamp),
+                             "expires": until.strftime(stamp)})  # fmt: skip
 
 
 def public_ipv4(app: App, location: PanelLocation) -> Optional[str]:
@@ -717,6 +783,12 @@ def panel_line(app: App, session: Session) -> list[RenderableType]:
         name = "Remnawave"
     extra = [name + ("" if location.version == "?" else f" {location.version}")]
     source = getattr(session.panel, "token_source", "")
+    until = getattr(session.panel, "session_until", None)
+    if location.kind == "3x-ui" and until:
+        from kerberos.state import parse_utc
+
+        when = parse_utc(until).strftime("%d.%m %H:%M UTC")
+        extra.append(t("panel.xui.session.used", time=when))
     if source == "saved":
         extra.append(t("panel.token.used"))
     elif source == "made":
