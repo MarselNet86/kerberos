@@ -35,6 +35,7 @@ PANEL_ITEMS = {
     "xui.xray_template",
     "xui.reserve",
     "xui.reality_port",
+    "xui.sub_names",
 }
 PING_TYPE = "proxy-head"
 
@@ -165,6 +166,7 @@ class PanelFixes:
             "xui.xray_template": self.xui_xray,
             "xui.reserve": self.xui_reserve,
             "xui.reality_port": self.reality_port,
+            "xui.sub_names": self.xui_names,
         }[item.fix_id]
         self.engine.event("backup", item, "running")
         self.current = None
@@ -309,6 +311,20 @@ class PanelFixes:
         version = self.session.snapshot.version if self.session.snapshot else ""
         xui_xray.write(self.client, change, self.engine.store, self.engine.run["runId"],
                        self.engine.save, restart=not xui_xray.restarts_itself(version))  # fmt: skip
+        return change
+
+    def xui_names(self, item: Any) -> Change:
+        """K47: the main as «KERBEROS основной», the template of names without the email and
+        the probe of SE-auto under the balancer of KERBEROS (§7.6 «Имена в подписке»)."""
+        from kerberos.fixes import xui_names
+
+        change = self.change("xui.sub_names", item.target, {})
+        self.current = change
+        rng = random.Random("probe") if self.env.demo else random.SystemRandom()
+        refusal = xui_names.write(self.client, change, self.engine.save,
+                                  subscription.new_probe(rng))  # fmt: skip
+        if refusal:
+            raise Refused(refusal)
         return change
 
     def reality_port(self, item: Any) -> Change:
@@ -649,6 +665,10 @@ class PanelFixes:
                 from kerberos.fixes import xui_reserve
 
                 return xui_reserve.matches(self.client, change)
+            if item.fix_id == "xui.sub_names":
+                from kerberos.fixes import xui_names
+
+                return xui_names.matches(self.client, change)
             if item.fix_id == "xui.reality_port":
                 from kerberos.fixes import xui_port
 

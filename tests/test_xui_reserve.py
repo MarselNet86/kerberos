@@ -150,8 +150,10 @@ def test_settings_turn_json_on_for_happ_with_the_probe_and_the_rules():
     changes = xui_reserve.wanted_settings(view, PROBE)
     assert changes["subJsonEnable"] is True and changes["subJsonAutoDetect"] is True
     assert changes["subJsonUserAgentRegex"] == xui_reserve.HAPP_REGEX
-    assert json.loads(changes["subJsonObservatory"]) == {"destination": PROBE["destination"],
-                                                         "interval": "75s"}  # fmt: skip
+    # K47: the interval and the address of this panel, the rest as the owner's SE-auto
+    assert json.loads(changes["subJsonObservatory"]) == {
+        "destination": PROBE["destination"], "interval": "75s", "sampling": 1,
+        "timeout": "10s", "httpMethod": "HEAD"}  # fmt: skip
     assert json.loads(changes["subJsonRules"]) == json_rules()
     done = {**view, **changes}
     assert xui_reserve.wanted_settings(done, PROBE) == {}, "a second write changes nothing"

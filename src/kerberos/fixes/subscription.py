@@ -38,6 +38,7 @@ PROBE_URLS = (
 PROBE_SECONDS = (60, 90)  # sub.probe_interval wants 60 s and more
 # What every KERBEROS wrote before K26: a template with it gets a probe of its own.
 OLD_PROBE = {"interval": "60s", "destination": PROBE_URLS[0]}
+OLD_TIMEOUT = "5s"  # the probe's timeout before K47; the owner's SE-auto waits 10 s
 INTERVAL = re.compile(r"^(\d+)s$")
 
 
@@ -140,12 +141,21 @@ def before_k36(template: dict) -> dict:
     return old
 
 
+def before_k47(template: dict) -> dict:
+    """The same template as KERBEROS wrote it before K47: the probe timed out after 5 s."""
+    old = copy.deepcopy(template)
+    ping = (old.get("burstObservatory") or {}).get("pingConfig")
+    if isinstance(ping, dict) and "timeout" in ping:
+        ping["timeout"] = OLD_TIMEOUT
+    return old
+
+
 def own_write(kind: str, current) -> bool:
     """The template in the panel is one KERBEROS wrote, for other zones of the fleet: a new
     node domain changes only `domain:<zone>` (K24, found on the stand), and the probe of
     the reserve is the panel's own or the one of before K26; or it is the template of
-    before K36, without the sites checking the IP. Not a hand edit: it is brought up to
-    date without asking."""
+    before K36, without the sites checking the IP, or of before K47, with the probe timing
+    out after 5 s. Not a hand edit: it is brought up to date without asking."""
     if not isinstance(current, dict):
         return False
     base = set(_strings(build(kind, [])))
@@ -155,7 +165,8 @@ def own_write(kind: str, current) -> bool:
         wanted = build(kind, zones, probe_of(current))
     except ProfileError:
         return False
-    return current in (wanted, before_k36(wanted))
+    older = [wanted, before_k36(wanted)]
+    return current in older + [before_k47(t) for t in older]
 
 
 def pair_tags(node_name: str) -> dict:

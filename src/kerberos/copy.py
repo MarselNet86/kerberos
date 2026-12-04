@@ -649,6 +649,26 @@ TEXT: dict[str, str] = {
     "log.xui.reality_port": "перевожу Reality {address} на порт 443",
     "log.check_port": "проверка снаружи {ip}:{port} ({attempt} из {total}): {seen}",
     "log.seen.tls": "TLS ответил",
+    # K47: names of the 3x-ui reserve in the subscription and its probe
+    "check.xui.sub_names.title": "Резерв в Happ: email клиента в названиях или старая проба",
+    "check.xui.sub_names.threat": (
+        "В Happ рядом с «KERBEROS авто» видны имя инбаунда и email клиента, а проба резерва "
+        "не та, что проверена на парке"
+    ),
+    "check.xui.sub_names.how": (
+        "KERBEROS назовёт конфиги «KERBEROS основной», «KERBEROS резерв», «KERBEROS авто» "
+        "и поставит пробу резерва: одна попытка, ожидание 10 с, HEAD"
+    ),
+    "check.xui.sub_names.manual": (
+        "обновите 3x-ui до v3.2 или новее: KERBEROS пишет настройки подписки через её API"
+    ),
+    "check.xui.sub_names.short": "имена и проба резерва",
+    "fix.xui.sub_names.label": "Имена KERBEROS в подписке и проба резерва",
+    "fix.xui.sub_names.short": "имена и проба резерва",
+    "fix.xui_names.warning": (
+        "В Happ конфиги будут называться «KERBEROS основной», «KERBEROS резерв» и «KERBEROS "
+        "авто», из названий уйдёт email клиента. Клиенты увидят это после обновления подписки."
+    ),
     "check.node.no_profile.title": "У ноды нет профиля: через неё никто не подключится",
     "check.node.no_profile.threat": (
         "Профиль ноды удалили в панели: Xray на ней не запущен, пользователи её не видят"

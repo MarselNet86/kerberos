@@ -41,6 +41,7 @@ PANEL_FIXES = {
     "xui.xray_template",
     "xui.reserve",
     "xui.reality_port",
+    "xui.sub_names",
 }
 
 
@@ -153,6 +154,10 @@ def undo(client: PanelClient, change: dict,
             from kerberos.fixes import xui_reserve
 
             return xui_reserve.undo(client, change, ask)
+        if fix_id == "xui.sub_names":
+            from kerberos.fixes import xui_names
+
+            return xui_names.undo(client, change, ask)
         if fix_id == "xui.reality_port":
             from kerberos.fixes import xui_port
 

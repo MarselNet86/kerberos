@@ -47,7 +47,16 @@ DEFAULTS = (
             "subJsonRules": "",
         },
     ),
-    ((3, 5), {"subIncyEnableRouting": False, "subIncyRoutingRules": ""}),
+    # K47: the template of config names (v3.4), with the client's email from v3.5
+    ((3, 4), {"remarkTemplate": "{{INBOUND}}|📊{{TRAFFIC_LEFT}}|⏳{{DAYS_LEFT}}D"}),
+    (
+        (3, 5),
+        {
+            "subIncyEnableRouting": False,
+            "subIncyRoutingRules": "",
+            "remarkTemplate": "{{INBOUND}}-{{EMAIL}}|📊{{TRAFFIC_LEFT}}|⏳{{DAYS_LEFT}}D",
+        },
+    ),
     # K37: JSON on the plain subscription URL for a matching User-Agent (v3.6), and the
     # probe of the subscription balancers (v3.7)
     ((3, 6), {"subJsonAutoDetect": False, "subJsonUserAgentRegex": ""}),
@@ -487,7 +496,9 @@ class FakeXui:
             return None
         mine = [i for i in self.inbounds if i.get("enable", True)
                 and any(c.get("subId") == sub_id for c in self._clients_of(i))]  # fmt: skip
-        docs = [{"remarks": i["remark"], "outbounds": [self._proxy(i)]} for i in mine]
+        template = str(served.get("remarkTemplate") or "")
+        docs = [{"remarks": config_name(template, i["remark"], self._email_of(i, sub_id)),
+                 "outbounds": [self._proxy(i)]} for i in mine]  # fmt: skip
         for row in self.balancers:
             members = [i for i in mine if i["id"] in row["inboundIds"]]
             if not row["enabled"] or not members:
@@ -515,15 +526,16 @@ class FakeXui:
                                                 "balancerTag": "balancer"}]}}  # fmt: skip
             if row["strategy"] in ("leastLoad", "leastPing"):
                 balancer["fallbackTag"] = outbounds[0]["tag"]
-                probe = json.loads(served.get("subJsonObservatory") or "{}") or {}
                 doc["burstObservatory"] = {
                     "subjectSelector": [f"bal-{row['id']}-"],
-                    "pingConfig": {"destination": probe.get("destination")
-                                   or "https://www.google.com/generate_204",
-                                   "interval": probe.get("interval") or "1m"},
-                }  # fmt: skip
+                    "pingConfig": observatory(str(served.get("subJsonObservatory") or "")),
+                }
             docs.append(doc)
         return docs
+
+    def _email_of(self, item: dict, sub_id: str) -> str:
+        return next((c.get("email", "") for c in self._clients_of(item)
+                     if c.get("subId") == sub_id), "")  # fmt: skip
 
     def _proxy(self, item: dict) -> dict:
         node = next((n for n in self.nodes if n["id"] == item.get("nodeId")), None)
@@ -823,6 +835,52 @@ def check_stream(stream: dict) -> None:
         raise ContractError(f"xPaddingPlacement {xhttp['xPaddingPlacement']!r}")
     if xhttp.get("xPaddingMethod", "") not in PADDING_METHODS:
         raise ContractError(f"xPaddingMethod {xhttp['xPaddingMethod']!r}")
+
+
+# The probe of the balancers when the setting leaves a field out (json_service.go, v3.12).
+PROBE_DEFAULTS = {
+    "destination": "https://www.google.com/generate_204",
+    "connectivity": "",
+    "interval": "1m",
+    "sampling": 2,
+    "timeout": "5s",
+    "httpMethod": "HEAD",
+}
+USAGE = re.compile(r"\{\{(TRAFFIC_[A-Z_]+|DAYS_LEFT|EXPIRE_[A-Z_]+|STATUS|UP|DOWN)\}\}")
+
+
+def config_name(template: str, remark: str, email: str) -> str:
+    """The name Happ shows for an inbound's config (remark_vars.go, v3.12): the template
+    without the usage segments, `-` between two tokens dropped when either is empty; no
+    template: remark and email joined by `-`."""
+    if not template:
+        return "-".join(p for p in (remark, email) if p)
+    segments = [seg for seg in template.split("|") if not USAGE.search(seg)]
+    out = []
+    for seg in segments:
+        seg = seg.replace("{{INBOUND}}-{{EMAIL}}", "-".join(p for p in (remark, email) if p))
+        out.append(seg.replace("{{INBOUND}}", remark).replace("{{EMAIL}}", email))
+    return "|".join(out).strip() or remark
+
+
+def observatory(text: str) -> dict:
+    """pingConfig of a balancer's burstObservatory: SetObservatoryConfig over the defaults;
+    an invalid setting keeps them all."""
+    ping = dict(PROBE_DEFAULTS)
+    try:
+        parsed = json.loads(text) if text.strip() else {}
+    except ValueError:
+        return ping
+    if not isinstance(parsed, dict):
+        return ping
+    for key in ("destination", "connectivity", "interval", "timeout"):
+        if isinstance(parsed.get(key), str) and parsed[key]:
+            ping[key] = parsed[key]
+    if isinstance(parsed.get("sampling"), int) and parsed["sampling"] > 0:
+        ping["sampling"] = parsed["sampling"]
+    if parsed.get("httpMethod") in ("HEAD", "GET"):
+        ping["httpMethod"] = parsed["httpMethod"]
+    return ping
 
 
 def _object(value: Any) -> dict:
