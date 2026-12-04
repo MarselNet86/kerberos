@@ -153,7 +153,7 @@ def test_settings_turn_json_on_for_happ_with_the_probe_and_the_rules():
     domains = ["home.example.com", "spare.example.net"]
     changes = xui_reserve.wanted_settings(view, PROBE, domains)
     assert changes["subJsonEnable"] is True and changes["subJsonAutoDetect"] is True
-    assert changes["subJsonUserAgentRegex"] == xui_reserve.HAPP_REGEX
+    assert changes["subJsonUserAgentRegex"] == xui_reserve.UA_REGEX  # K54: Happ and Incy
     # K47: the interval and the address of this panel, the rest as the owner's SE-auto
     assert json.loads(changes["subJsonObservatory"]) == {
         "destination": PROBE["destination"], "interval": "75s", "sampling": 1,
@@ -173,12 +173,14 @@ def test_what_the_person_set_stays():
             "subJsonRules": "", "subJsonRoutingRules": "happ://routing/onadd/e30=",
             "subJsonDns": ""}  # fmt: skip
     changes = xui_reserve.wanted_settings(view, PROBE)
-    assert changes == {"subJsonUserAgentRegex": r"(?:v2rayNG)|(?i:\bhapp\b)"}, "no rules or DNS"
+    assert changes == {"subJsonUserAgentRegex": r"(?:v2rayNG)|(?i:\b(?:happ|incy)\b)"}, (
+        "no rules or DNS"
+    )
     mine = '{"servers":["https://dns.example.net/dns-query"]}'
     view.update(subJsonRoutingRules="", subJsonDns=mine)
     assert "subJsonDns" not in xui_reserve.wanted_settings(view, PROBE), "their DNS stays"
     joined = changes["subJsonUserAgentRegex"]
-    assert xui_reserve.matches_happ(joined) and __import__("re").search(joined, "v2rayNG/1.9")
+    assert xui_reserve.matches_clients(joined) and __import__("re").search(joined, "v2rayNG/1.9")
 
 
 # -- the check (§10.2) ----------------------------------------------------------------------

@@ -32,6 +32,7 @@ PANEL_ITEMS = {
     "xui.sub_routing",
     "xui.ping_type",
     "xui.sub_json",
+    "xui.sub_json_ua",
     "xui.xray_template",
     "xui.reserve",
     "xui.reality_port",
@@ -178,6 +179,7 @@ class PanelFixes:
             "xui.sub_routing": self.xui_subscription,
             "xui.ping_type": self.xui_subscription,
             "xui.sub_json": self.xui_subscription,
+            "xui.sub_json_ua": self.xui_subscription,
             "xui.xray_template": self.xui_xray,
             "xui.reserve": self.xui_reserve,
             "xui.reality_port": self.reality_port,
@@ -773,7 +775,8 @@ class PanelFixes:
                 from kerberos.fixes import xui_inbounds
 
                 return xui_inbounds.matches(self.client, change)
-            if item.fix_id in ("xui.sub_routing", "xui.ping_type", "xui.sub_json"):
+            if item.fix_id in ("xui.sub_routing", "xui.ping_type", "xui.sub_json",
+                               "xui.sub_json_ua"):  # fmt: skip
                 from kerberos.fixes import xui_subscription
 
                 return xui_subscription.matches(self.client, change)

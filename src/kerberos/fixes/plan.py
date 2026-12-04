@@ -56,6 +56,8 @@ PANEL_ORDER = (
     "xui.reserve",
     # K47: the names and the probe of a balancer made in an earlier run
     "xui.sub_names",
+    # K54: its JSON subscription for Incy too
+    "xui.sub_json_ua",
     # K46: after «Свой домен» of a reserve (xui.reserve + 0.5), which checks on the old port.
     "xui.reality_port",
     "panel.portal",
@@ -101,6 +103,7 @@ IMPLEMENTED = {
     "xui.reserve",
     "xui.reality_port",
     "xui.sub_names",
+    "xui.sub_json_ua",
     "reality.own_names",
 }
 # Low risk, yet marked by default: the 3x-ui panel on an IP (K31), the owner's config of the

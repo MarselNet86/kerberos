@@ -29,6 +29,7 @@ FIX_AREA = {
     "reserve": "domain",
     "xui.reserve": "domain",  # K37: the reserve of 3x-ui, a balancer of the subscription
     "xui.sub_names": "domain",  # K47: its names and probe
+    "xui.sub_json_ua": "domain",  # K54: its configs for Incy too
     "reality.own_names": "domain",  # K50: foreign names out of Reality
     "access.admin_keys": "access",
     "ssh.key_only": "access",
@@ -65,7 +66,7 @@ PLAN_GROUPS = ("access", "ssh_port", "ssh_panel", "scanners", "panel_login", "cd
                "server", "reserve", "subscription", "watch")  # fmt: skip
 OWN_GROUP = {"ssh.port": "ssh_port", "ssh.panel_only": "ssh_panel", "panel.portal": "panel_login",
              "xui.panel_hide": "panel_login", "xui.reserve": "reserve",
-             "xui.sub_names": "reserve"}  # fmt: skip
+             "xui.sub_names": "reserve", "xui.sub_json_ua": "reserve"}  # fmt: skip
 
 
 def area_of(fix_id: Optional[str]) -> str:

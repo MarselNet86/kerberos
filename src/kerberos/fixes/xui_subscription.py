@@ -6,7 +6,10 @@ Changes of the panel's own settings, through its API (§7.6 «Настройки
 - xui.ping_type (v3.8+): the Happ headers on (`subHappAutoDetect`) with Ping-Type
   proxy-head: Happ measures the delay with a HEAD through the tunnel, not by pinging the IP;
 - xui.sub_json (K35): the same profile as Xray rules in `subJsonRules` of the JSON
-  subscription, after the person's own rules.
+  subscription, after the person's own rules;
+- xui.sub_json_ua (K54): under the balancer of KERBEROS, the regex of the User-Agents that
+  get the JSON subscription matches Incy too (`INCY/<version>/<platform>`), not Happ alone:
+  Incy then gets the full configs and «🔄 Авто», not bare links.
 
 K49: both carry the full client config of the templates of §10.9 (fixes/xui_routing.py): the
 Happ and Incy profile «KERBEROS ROUTING» with the full lists, `subJsonRules` with the 16 full
@@ -44,7 +47,8 @@ from kerberos.fixes.xui_routing import (
 ROUTING = "xui.sub_routing"
 PING = "xui.ping_type"
 SUB_JSON = "xui.sub_json"  # K35: the rules of the JSON subscription
-FIXES = (ROUTING, PING, SUB_JSON)
+UA = "xui.sub_json_ua"  # K54: the JSON subscription for Incy too, under a reserve
+FIXES = (ROUTING, PING, SUB_JSON, UA)
 KEYS = ("subEnableRouting", "subRoutingRules", "subIncyEnableRouting", "subIncyRoutingRules",
         "subHappAutoDetect", "subHappPingType", "subJsonEnable", "subJsonRules",
         "subJsonRoutingRules", "subJsonDns")  # fmt: skip
@@ -106,6 +110,17 @@ def wanted(fix_id: str, view: dict,
             if dns is not None:
                 changes["subJsonDns"] = dns
         return changes, None
+    if fix_id == UA:
+        from kerberos.fixes.xui_reserve import wanted_regex
+
+        if "subJsonUserAgentRegex" not in view:
+            return {}, "xui_settings_old"
+        if not (truthy(view.get("subJsonEnable")) and truthy(view.get("subJsonAutoDetect"))):
+            return {}, "changed_in_panel"  # the JSON subscription is off on the plain URL now
+        regex = wanted_regex(str(view.get("subJsonUserAgentRegex") or ""))
+        if regex is None:
+            return {}, "changed_in_panel"  # matched Incy since the plan: nothing to write
+        return {"subJsonUserAgentRegex": regex}, None
     if "subHappPingType" not in view:
         return {}, "xui_settings_old"
     if not truthy(view.get("subEnableRouting")):

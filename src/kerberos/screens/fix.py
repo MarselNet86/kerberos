@@ -122,6 +122,8 @@ def warning_of(item: PlanItem, kind: str = "remnawave") -> Optional[str]:
         return t("fix.xui_links.warning", domain=item.params.get("domain") or "…")
     if item.fix_id == "xui.sub_names":  # K47
         return t("fix.xui_names.warning")
+    if item.fix_id == "xui.sub_json_ua":  # K54
+        return t("fix.xui_incy.warning")
     if item.fix_id == "reality.own_names":  # K50
         return t("fix.own_names.warning", names=", ".join(item.params.get("foreign") or []))
     if item.fix_id == "xui.reality_port":  # K46

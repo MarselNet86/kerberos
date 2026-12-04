@@ -80,8 +80,10 @@ def changes_of(app, *fix_ids):
               "remarkTemplate"}),
     ((3, 5), {"subEnableRouting", "subRoutingRules", "subIncyEnableRouting",
               "subIncyRoutingRules", "subJsonEnable", "subJsonRules", "remarkTemplate"}),
-    # K47: the template of names (v3.4) and the probe of the balancers (v3.7)
-    ((3, 8), {*xui_subscription.KEYS, "remarkTemplate", "subJsonObservatory"}),
+    # K47: the template of names (v3.4) and the probe of the balancers (v3.7); K54: the
+    # JSON auto-detection and its regex of User-Agents (v3.6)
+    ((3, 8), {*xui_subscription.KEYS, "remarkTemplate", "subJsonObservatory",
+              "subJsonAutoDetect", "subJsonUserAgentRegex"}),
 ])  # fmt: skip
 def test_the_read_has_the_keys_of_its_release(release, keys):
     client = signed_in(settings_panel(release))
