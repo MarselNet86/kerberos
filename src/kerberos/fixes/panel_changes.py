@@ -415,6 +415,9 @@ def undo_xui_reality(client: Any, change: dict,
     from kerberos.fixes.xui_inbounds import comparable
 
     written = load_snapshot(change["details"].get("writtenPath")) or {}
+    # An inbound deleted since (a reserve's goes with its node) has nothing to put back.
+    present = {i["id"] for i in client.inbounds() + client.node_inbounds()}
+    before = {ident: stream for ident, stream in before.items() if int(ident) in present}
     edited, currents = {}, {}
     for ident, stream in before.items():
         current = currents[ident] = client.inbound(int(ident))["streamSettings"]

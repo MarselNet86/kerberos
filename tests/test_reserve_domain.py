@@ -88,6 +88,20 @@ def test_rollback_takes_the_reserve_back_to_the_foreign_site():
     assert reserve_node(app).state.get("site") is None
 
 
+def test_rollback_goes_on_when_the_reserve_inbound_is_gone():
+    """The person removed the reserve node and its inbound in the panel: its Reality has
+    nothing to put back, and the site on the reserve still goes back."""
+    app, _term = domain_app(TO_DOMAIN + ASK + WHOIS + GO + PANEL + OUT)
+    assert app.run("fix") == EXIT_OK
+    item, _reality = reserve_inbound(app)
+    app.env.xui_transport.inbounds.remove(item)
+    app.env.terminal.feed(*ROLLBACK)
+    app.run("rollback")
+    reality = next(c for c in steals(app) if c["fixId"] == "xui.reality")
+    assert reality["state"] == "rolled_back" and reality["error"] is None
+    assert reserve_node(app).state.get("site") is None
+
+
 AGAIN = CHOOSE + LOGIN + ["enter"]  # S2, S4: the start screen asks the reserve's domain next
 
 
