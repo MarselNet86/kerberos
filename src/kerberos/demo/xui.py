@@ -186,6 +186,14 @@ def attach_xui_cli(host, panel) -> None:
     host.on(["ufw"], CommandResult(0))
 
 
+def move_listening(node: FakeNode, old: int, new: int) -> None:
+    """K55: an inbound of this server moved in the panel, and its Xray listens on the new
+    port: the agent's facts show it there, as `ss` would."""
+    for sock in node.state["facts"]["listening"]:
+        if sock["port"] == old and sock["proto"] == "tcp" and sock["address"] != "127.0.0.1":
+            sock["port"] = new
+
+
 def attach_xui(env) -> None:
     """Add the 3x-ui server to a demo environment: its panel, its node, its files."""
     node = xui_node()
@@ -196,6 +204,7 @@ def attach_xui(env) -> None:
     # The settings API writes the same table the SQLite read sees (§7.6, K31).
     env.xui_transport.settings = host.databases[XUI_DB]
     env.xui_transport.exists = lambda path: has_certificate(node, path)
+    env.xui_transport.on_port_move = lambda old, new: move_listening(node, old, new)
     host.on([XUI_BIN, "-v"], CommandResult(0, f"{XUI_VERSION}\n"))
     attach_xui_cli(host, env.xui_transport)
     host.on(["ip", "-j", "addr", "show"], CommandResult(0, ip_addr()))
