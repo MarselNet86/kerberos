@@ -15,6 +15,7 @@ from __future__ import annotations
 from typing import Any, Callable, Optional
 
 from kerberos.fixes.panel_changes import diff_text
+from kerberos.panel.xui_model import on_socket
 
 PORT = 443
 UDP_ONLY = {"hysteria", "hysteria2", "wireguard", "tuic", "amneziawg"}
@@ -43,7 +44,8 @@ def main_summary(inbounds: list[dict]) -> dict:
     from kerberos.fixes.xui_reserve import has_clients
 
     running = [i for i in inbounds if i["enable"] and is_reality(i)
-               and str(i.get("listen") or "").strip("[]") not in LOOPBACK]  # fmt: skip
+               and str(i.get("listen") or "").strip("[]") not in LOOPBACK
+               and not on_socket(str(i.get("listen") or ""))]  # fmt: skip
     running.sort(key=lambda i: (not has_clients(i), i["id"]))
     on_443 = any(i["port"] == PORT for i in running)
     first = running[0] if running and not on_443 else None

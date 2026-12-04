@@ -46,6 +46,7 @@ from kerberos.fixes.panel_changes import diff_text, load_snapshot
 from kerberos.fixes.xui_names import reserve_name
 from kerberos.fixes.xui_routing import merged_rules, parse_json_rules, wanted_dns
 from kerberos.fixes.xui_subscription import norm, same, truthy
+from kerberos.panel.xui_model import on_socket
 
 FIX = "xui.reserve"
 REMARK = t("names.auto")  # K48; K47 called it «KERBEROS авто»
@@ -91,7 +92,8 @@ def mains(inbounds: list[dict]) -> list[dict]:
     """The inbounds of this server the reserve stands in for: running VLESS Reality ones with
     clients (the ones «Свой домен» moves to the domain)."""
     return [i for i in inbounds if i["enable"] and kind(i)[0] == "vless"
-            and kind(i)[2] == "reality" and has_clients(i)]  # fmt: skip
+            and kind(i)[2] == "reality" and has_clients(i)
+            and not on_socket(str(i.get("listen") or ""))]  # fmt: skip
 
 
 def candidates(main: list[dict], node_inbounds: list[dict], nodes: list[dict]) -> list[dict]:
@@ -103,7 +105,8 @@ def candidates(main: list[dict], node_inbounds: list[dict], nodes: list[dict]) -
     found = []
     for item in node_inbounds:
         node = names.get((item.get("raw") or {}).get("nodeId"))
-        if not item["enable"] or kind(item) != kind(main[0]) or node is None:
+        if (not item["enable"] or kind(item) != kind(main[0]) or node is None
+                or on_socket(str(item.get("listen") or ""))):  # fmt: skip
             continue
         found.append({"id": item["id"], "tag": item["tag"], "port": item["port"],
                       "node": node["name"], "nodeId": node["id"],

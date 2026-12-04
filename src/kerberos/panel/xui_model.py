@@ -55,7 +55,10 @@ def inbound(raw: Any) -> dict:
     ident, port = raw.get("id"), raw.get("port")
     if isinstance(ident, bool) or not isinstance(ident, int):
         raise _bad("inbound id")
-    if isinstance(port, bool) or not isinstance(port, int) or not 0 < port < 65536:
+    # An inbound on a Unix socket (`/dev/shm/x.sock,0666`, `@name`) keeps port 0: it holds
+    # no TCP or UDP port at all (issue #27). Any other inbound needs a real one.
+    lowest = 0 if on_socket(str(raw.get("listen") or "")) else 1
+    if isinstance(port, bool) or not isinstance(port, int) or not lowest <= port < 65536:
         raise _bad("inbound port")
     protocol = raw.get("protocol")
     if not isinstance(protocol, str) or not protocol:
@@ -139,6 +142,11 @@ def balancer(raw: Any) -> dict:
     }
 
 
+def on_socket(listen: str) -> bool:
+    """The inbound listens on a Unix socket, a path or an abstract `@name`: no port."""
+    return listen.strip()[:1] in ("@", "/")
+
+
 def is_ip(value: str) -> bool:
     try:
         ipaddress.ip_address(value.strip("[]"))
@@ -155,7 +163,7 @@ def advertised(item: dict) -> bool:
     if item["streamSettings"].get("externalProxy"):
         return False
     listen = item["listen"]
-    if listen[:1] in ("@", "/"):
+    if on_socket(listen):
         return False
     if listen in WILDCARD or not is_ip(listen):
         return True
@@ -242,7 +250,7 @@ def security_block(stream: dict) -> Optional[str]:
 def internal_only(listen: str) -> bool:
     """A loopback or socket listen: the link of such an inbound shows the security of the
     inbound it stands behind (3x-ui `projectThroughFallbackMaster`)."""
-    if listen[:1] in ("@", "/"):
+    if on_socket(listen):
         return True
     return is_ip(listen) and ipaddress.ip_address(listen.strip("[]")).is_loopback
 
@@ -346,8 +354,9 @@ def snapshot(
                           is_disabled=not item["enable"], is_hidden=False, tags=[],
                           xhttp_extra=None, profile_uuid=PROFILE, inbound_uuid=uuid,
                           template_uuid=None, override_sni=False, view_position=None))  # fmt: skip
-        if item["enable"]:
-            # §7.6: a running inbound is public on purpose, whatever address it listens on.
+        if item["enable"] and not on_socket(item["listen"]):
+            # §7.6: a running inbound is public on purpose, whatever address it listens on;
+            # one on a Unix socket holds no port (issue #27).
             ports.append((item["port"], "tcp"))
             if carries_udp(item):
                 ports.append((item["port"], "udp"))
