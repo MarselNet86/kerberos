@@ -16,6 +16,7 @@ import random
 from types import SimpleNamespace
 from typing import Any, Optional
 
+from kerberos.fixes.model import ROLLBACK_FAILED
 from kerberos.fixes.self_steal import StepFailed
 from kerberos.fixes.xui_self_steal import SelfStealXui, is_reality
 
@@ -97,6 +98,56 @@ class ReserveSteal(SelfStealXui):
         self.port = int(item["port"])
         self.point(change, [item], target=target)
         return change
+
+    def fail(self, code: str) -> None:
+        """K50: a reserve without its own site does not stay. The inbound `xui.reserve` of
+        this run made for it would point at a site that is gone: that change goes back too,
+        and the inbound goes from the panel and the node. Only after a clean undo here and
+        of `xui.reserve`: else `kerberos rollback` finds them in place."""
+        super().fail(code)
+        if not self.clean:
+            return
+        ident, fresh = reserve_inbound(self.engine.run, self.item)
+        if not fresh:
+            return
+        change = next((c for c in self.engine.run.get("changes") or []
+                       if c.get("fixId") == "xui.reserve"
+                       and c.get("state") in ("applied", "confirmed")
+                       and ((c.get("params") or {}).get("newServer") or {}).get("node")
+                       == self.item.node_uuid
+                       and (c.get("details") or {}).get("inboundCreated") == ident),
+                      None)  # fmt: skip
+        if change is None:
+            return
+        self.drop_reserve(change, int(ident), code)
+
+    def drop_reserve(self, change: dict, ident: int, code: str) -> None:
+        from kerberos.fixes.panel_changes import undo
+        from kerberos.panel.errors import PanelError
+
+        item = next((i for i in self.engine.queue if i.fix_id == "xui.reserve"
+                     and (i.params.get("newServer") or {}).get("node") == self.item.node_uuid),
+                    None)  # fmt: skip
+        try:
+            error = undo(self.client, change, ask=self.engine.ask_undo)
+        except Exception as exc:  # noqa: BLE001 - the reserve change then stays, as it is
+            self.engine.store.log(self.engine.run, f"xui.reserve: internal error "
+                                                   f"{type(exc).__name__}")  # fmt: skip
+            error = "internal_error"
+        if not self.engine.settle(change, code, error):
+            self.clean = False
+            if item is not None:
+                self.engine.event("check", item, "failed", ROLLBACK_FAILED)
+            return
+        try:
+            self.client.del_inbound(ident)
+            change["details"]["inboundDeleted"] = ident
+        except PanelError as exc:
+            change["details"]["inboundDeleteError"] = exc.code
+        self.engine.save()
+        if item is not None:
+            self.engine.failed += 1
+            self.engine.event("check", item, "rolled_back", code)
 
     def site(self) -> None:
         """The stub site on the reserve's public IPv4 (K45), the rest as on the main."""

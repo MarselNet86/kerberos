@@ -563,6 +563,36 @@ def follow_xui_domain(items: list[PlanItem]) -> None:
         hide.blocked, hide.selected = None, True
 
 
+def reserve_domain_row(items: list[PlanItem], item: PlanItem) -> Optional[PlanItem]:
+    """K50: the row of «Свой домен» of the new reserve server `xui.reserve` sets up."""
+    node = (item.params.get("newServer") or {}).get("node")
+    return next((i for i in items if i.fix_id == "self_steal" and node
+                 and i.node_uuid == node), None)  # fmt: skip
+
+
+def reserve_ready(row: Optional[PlanItem]) -> bool:
+    """The reserve's own domain can go: marked, not blocked, its DNS matching."""
+    return (row is not None and row.selected and row.blocked is None
+            and bool(row.params.get("domain")) and row.params.get("dns") == "ok")  # fmt: skip
+
+
+def follow_xui_reserve(items: list[PlanItem]) -> None:
+    """K50: a new reserve server goes only with its own domain. `xui.reserve` follows the
+    row of «Свой домен» of that server: it waits, unmarked, until the domain's DNS matches,
+    and is marked once it does; its `newServer` names the domain for the screens."""
+    for item in items:
+        server = item.params.get("newServer") if item.fix_id == "xui.reserve" else None
+        if not server:
+            continue
+        row = reserve_domain_row(items, item)
+        before = server.get("domain")
+        server["domain"] = row.params["domain"] if row is not None and reserve_ready(row) else None
+        if server["domain"] is None:
+            item.selected = False
+        elif before is None and item.blocked is None:
+            item.selected = True
+
+
 def idle_panel(hide: PlanItem) -> bool:
     """The panel row with nothing to do: no new port, its secret path in place, no domain."""
     params = hide.params

@@ -27,6 +27,7 @@ from kerberos.fixes.plan import (
     build_plan,
     follow_admin_key,
     follow_xui_domain,
+    follow_xui_reserve,
 )
 from kerberos.fixes.xui_subscription import follow as follow_xui_routing
 from kerberos.flow import BACK, EXIT_OK, NEXT
@@ -409,9 +410,11 @@ def choose_squads(app: App, session: Session, item: PlanItem) -> None:
             item.selected = True
 
 
-def ask_domain(app: App, session: Session, item: PlanItem, asked: bool = False) -> bool:
+def ask_domain(app: App, session: Session, item: PlanItem, asked: bool = False,
+               required: bool = False) -> bool:  # fmt: skip
     """The domain of «Свой домен» for one node; False: Esc. `asked`: the start screen asks
-    it by itself (K37), so the field says what the domain is for and Esc skips it."""
+    it by itself (K37), so the field says what the domain is for and Esc skips it.
+    `required`: the domain of a new reserve server (K50), without which there is none."""
     node = session.snapshot.node(item.node_uuid or "")
     data = session.data["input"].node_data(item.node_uuid or "")
     ipv4 = data.ipv4 if data else None
@@ -432,11 +435,13 @@ def ask_domain(app: App, session: Session, item: PlanItem, asked: bool = False) 
             return ""
         return field.handle(key)
 
-    keys = (("Enter", t("keys.next")), ("Esc", t("start.domain.skip" if asked else "keys.back")))
+    skip = "xui_reserve.skip" if required else "start.domain.skip"
+    keys = (("Enter", t("keys.next")), ("Esc", t(skip if asked else "keys.back")))
     body: RenderableType = field
     title = t("plan.title")
     if asked:
-        ask = (app.mask(t("xui_reserve.domain.ask", address=reserve)) if reserve
+        # A reserve already in place keeps its reserve without a domain: the plain question.
+        ask = (app.mask(t("xui_reserve.domain.ask", address=reserve)) if reserve and required
                else t("start.domain.ask"))  # fmt: skip
         body, title = Group(Hanging(ask), Text(""), field), t("start.title")
     value = app.interact(title, body, keys, handle, typing=True).strip().lower()
@@ -545,6 +550,9 @@ def waits_for_input(item: PlanItem) -> bool:
     if item.fix_id == "panel.portal":
         return not item.params.get("login")
     if item.fix_id == "xui.reserve":
+        server = item.params.get("newServer")
+        if server:
+            return not server.get("domain")  # K50: only with its own domain, DNS matching
         return item.params.get("reserve") is None and not item.params.get("newNode")
     return False
 
@@ -612,14 +620,15 @@ def drop_reserve_domain(session: Session) -> None:
                    if not (i.fix_id == "self_steal" and i.params.get("forNewServer"))]  # fmt: skip
 
 
-def ask_reserve_domain(app: App, session: Session, address: str, node: str) -> None:
+def ask_reserve_domain(app: App, session: Session, address: str, node: str) -> bool:
     """K44: a new reserve server gets «Свой домен» as the main has: the row sits right after
-    xui.reserve, and the domain is asked at once (Esc: the reserve keeps a foreign site)."""
+    xui.reserve, and the domain is asked at once. False: Esc, and then no reserve at all
+    (K50: a reserve KERBEROS sets up never goes behind a foreign site)."""
     from kerberos.fixes.plan import reserve_steal_params
 
     plan = session.data.get("plan")
     if plan is None:
-        return
+        return True
     drop_reserve_domain(session)
     known = next((i for i in plan if i.fix_id == "self_steal" and i.node_uuid == node), None)
     if known is not None:
@@ -633,8 +642,13 @@ def ask_reserve_domain(app: App, session: Session, address: str, node: str) -> N
         row = PlanItem("self_steal", f"node:{node}", node, params, "high", ["xui.reserve_sni"])
         at = next((n + 1 for n, i in enumerate(plan) if i.fix_id == "xui.reserve"), len(plan))
         plan.insert(at, row)
-    if not row.params.get("domain"):
-        ask_domain(app, session, row, asked=True)
+    if row.params.get("domain"):
+        return True
+    if ask_domain(app, session, row, asked=True, required=True):
+        return True
+    if known is None:
+        plan.remove(row)
+    return False
 
 
 SERVER_NAME = re.compile(r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
@@ -768,8 +782,9 @@ def ask_reserve_server(app: App, session: Session, item: PlanItem, title: str) -
         item.params["reserveInstall"] = not present
         item.params.update(reserve=None, reserveNode=address, reserveTag=None)
         session.data.get("secrets", {}).pop("xui.reserve", None)
-        item.selected = True
-        ask_reserve_domain(app, session, address, record_uuid(address))
+        if not ask_reserve_domain(app, session, address, record_uuid(address)):
+            return False  # K50: Esc on the domain: no reserve, as «Без резерва»
+        follow_xui_reserve(session.data.get("plan") or [item])
         return True
 
 
@@ -920,6 +935,8 @@ def need_of(item: PlanItem) -> str:
     """What a marked row still waits for: the domain, then the squads (K24)."""
     if item.fix_id == "self_steal" and item.params.get("dns") == "ok" and waits_for_squads(item):
         return t("plan.need_squads")
+    if item.fix_id == "xui.reserve" and item.params.get("newServer"):
+        return t("plan.need_domain")  # K50: the reserve's own domain, its DNS matching
     return t(NEEDS[item.fix_id])
 
 
@@ -1206,6 +1223,7 @@ def step_plan(app: App, session: Session) -> Any:
     def body(_w: int, _height: int) -> RenderableType:
         follow_admin_key(items)
         follow_xui_domain(items)
+        follow_xui_reserve(items)
         follow_xui_routing(items)
         layout()
         tail: list[RenderableType] = []
@@ -1246,7 +1264,10 @@ def step_plan(app: App, session: Session) -> Any:
         """Space: the item of the row, or every item of a group that can run now."""
         if row.kind != "group":
             item = items[row.indexes[0]]
-            if not item.blocked:
+            if (item.fix_id == "xui.reserve" and item.params.get("newServer")
+                    and not item.selected and waits_for_input(item)):  # fmt: skip
+                state["error"] = need_of(item)  # K50: it follows its domain's row
+            elif not item.blocked:
                 item.selected = not item.selected
             return
         free = free_items(items, row)

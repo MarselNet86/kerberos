@@ -117,13 +117,13 @@ def test_new_keys_add_to_the_estimate():
 
 def test_a_reserve_kerberos_reached_before_gets_new_keys_too():
     """The key was pinned in an earlier run: no key screen, the same key is still found."""
-    from test_reserve_server import SERVER
+    from test_reserve_server import DOMAIN, SERVER
     from test_xui_reserve import ADD, ASKED
 
     app, term = same_key_app(NEW + ["q", "enter"])
     app.run("fix")
     term.frames.clear()
-    app.env.terminal.feed(*(ASKED + ADD + SERVER + ["esc", "q", "enter"]))
+    app.env.terminal.feed(*(ASKED + ADD + SERVER + DOMAIN + ["q", "enter"]))
     app.run("fix")
     assert not seen(term, t("xui_reserve.server.key_ok")), "the key was pinned before"
     [item] = [i for i in app.session.data["plan"] if i.fix_id == "xui.reserve"]
@@ -143,8 +143,8 @@ def reserve_in_place(keys):
     return app, term
 
 
-# S2, S4; the start screen asks the domain, then the reserve's own (K44): both skipped
-AGAIN = CHOOSE + LOGIN + ["enter", "esc", "esc"]
+# S2, S4; the start screen asks the main's domain: skipped. The reserve has its own (K50).
+AGAIN = CHOOSE + LOGIN + ["enter", "esc"]
 CHECK = CHOOSE + LOGIN + ["enter"]  # «Проверка» asks no domain
 
 

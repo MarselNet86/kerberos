@@ -487,6 +487,13 @@ class PanelFixes:
         token = self.session.data.get("secrets", {}).get("xui.reserve")
         if params["reserve"] is None and not (params["newNode"] and (token or server)):
             raise Refused("need_reserve")
+        domain, ipv4 = self.reserve_domain(server) if server else (None, None)
+        if server and not (domain and ipv4):
+            # K50: a new reserve server goes only with its own domain, its DNS matching:
+            # nothing is installed or written without it.
+            raise Refused("need_domain")
+        if server:
+            params["newServer"]["domain"] = domain
         change = self.change("xui.reserve", item.target, params)
         name = f"xui-reserve-{change['changeId'][:8]}"
         rng = random.Random("probe") if self.env.demo else random.SystemRandom()
@@ -496,7 +503,7 @@ class PanelFixes:
                                  f"{name}-{part}", value)  # fmt: skip
 
         if server:
-            refusal = self.reserve_server(item, change)
+            refusal = self.reserve_server(item, change, str(domain), str(ipv4))
             if refusal:
                 raise Refused(refusal)
         refusal = xui_reserve.write(self.client, change, self.engine.save, keep,
@@ -507,12 +514,26 @@ class PanelFixes:
             raise Refused(refusal)
         return change
 
-    def reserve_server(self, item: Any, change: Change) -> Optional[str]:
+    def reserve_domain(self, server: dict) -> tuple[Optional[str], Optional[str]]:
+        """K50: the domain of the new reserve's «Свой домен» row when the row runs in this
+        run (marked, not blocked) with its DNS matching, and the IPv4 its site listens on."""
+        from kerberos.fixes.reserve_steal import reserve_ipv4
+
+        row = next((i for i in self.engine.queue if i.fix_id == "self_steal"
+                    and i.node_uuid == server.get("node")), None)  # fmt: skip
+        if row is None or row.params.get("dns") != "ok" or not row.params.get("domain"):
+            return None, None
+        return str(row.params["domain"]), reserve_ipv4(self.env.prober, server["address"])
+
+    def reserve_server(self, item: Any, change: Change, domain: str,
+                       ipv4: str) -> Optional[str]:  # fmt: skip
         """K39 (§7.6 «Новый сервер»): 3x-ui on the reserve server, from the pinned release when
         it has none; the node-sync token by the panel's own command; the node with its
-        certificate pinned; its inbound of the main's kind, made there when there is none.
-        A failure before the node joined takes the installed 3x-ui away again; after it, the
-        node, 3x-ui and the inbound stay (see xui_reserve). None: the reserve is set."""
+        certificate pinned; its inbound of the main's kind, made there when there is none, on
+        the reserve's own `domain` and site (K50). A failure before the node joined takes the
+        installed 3x-ui away again; after it, the node, 3x-ui and the inbound stay (see
+        xui_reserve), unless «Свой домен» of the reserve fails later in the run (K50,
+        reserve_steal). None: the reserve is set."""
         from kerberos.fixes import xui_reserve
         from kerberos.nodes.transport import NodeAgentError, TransportError
 
@@ -579,7 +600,8 @@ class PanelFixes:
                              tries=xui_reserve.NEW_ADOPT_TRIES):  # fmt: skip
             return None
         refusal = xui_reserve.create_inbound(self.client, change, self.engine.save, view,
-                                             list(info.get("listening") or []))  # fmt: skip
+                                             list(info.get("listening") or []), domain,
+                                             ipv4)  # fmt: skip
         if refusal is None:
             self.engine.note(item, "log.xui_inbound_made", tag=change["params"]["reserveTag"])
         return refusal

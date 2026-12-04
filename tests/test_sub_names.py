@@ -13,7 +13,7 @@ from helpers import seen
 from test_one_button import GO, OUT, PANEL
 from test_reality_443 import AGAIN, SECOND, first_run
 from test_reserve_domain import reserve_inbound
-from test_reserve_server import FORM, NEW, NO_DOMAIN, server_app
+from test_reserve_server import DOMAIN, FORM, NEW, server_app
 from test_xui_flow import LOGIN, last_run
 from test_xui_reserve import ASKED, HAPP, PICK, SKIP, reserve_app, signed_in
 
@@ -107,7 +107,7 @@ def test_a_new_reserve_is_named_by_the_countries_of_its_servers():
 
 
 def test_without_whois_the_names_go_bare():
-    app, term = server_app(FORM + NO_DOMAIN + NO_WHOIS + GO + PANEL + OUT)
+    app, term = server_app(FORM + DOMAIN + NO_WHOIS + GO + PANEL + OUT)
     assert app.run("fix") == EXIT_OK
     assert seen(term, t("s5.whois.question.xui")[:40])
     assert happ_names(app) == ["Основной", "Резерв", "🔄 Авто"]
@@ -119,11 +119,11 @@ def test_whois_is_asked_at_s5_once_the_panel_has_a_node():
     app, term = first_run()
     app.env.state.remember(whois=None)
     term.frames.clear()
-    app.env.terminal.feed(*(AGAIN + ["enter", "esc", "esc"] + GO + OUT))
+    app.env.terminal.feed(*(AGAIN + ["enter", "esc"] + GO + OUT))
     assert app.run("fix") == EXIT_OK
     assert seen(term, t("s5.whois.question.xui")[:40])
     term.frames.clear()
-    app.env.terminal.feed(*(AGAIN + ["esc", "esc", "q", "enter"]))  # nothing left: leave
+    app.env.terminal.feed(*(AGAIN + ["esc", "q", "enter"]))  # nothing left: leave
     assert app.run("fix") == EXIT_OK
     assert not seen(term, t("s5.whois.question.xui")[:40]), "asked once"
     assert seen(term, t("access.answer.whois.yes.xui")[:30]), "S4 tells the answer kept"

@@ -28,12 +28,12 @@ In 3x-ui a node is 3x-ui on the other server (K39): KERBEROS logs in to that ser
 does, its agent installs the pinned release when there is none (`xui.install`), and mints the
 node-sync token with the panel's own command (`xui-token`, v3.9+). The node is added with
 the sha256 of its panel's certificate pinned; with no inbound of the main's kind there,
-KERBEROS makes one on the node through this panel, for a foreign site from a short list.
+KERBEROS makes one on the node through this panel. A foreign site it never gets (K50): the
+inbound points at once at the site «Свой домен» of the reserve sets up right after it.
 """
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import secrets
@@ -63,8 +63,6 @@ RELEASE_SHA256 = {
 TOKEN_SINCE = (3, 9)  # x-ui setting -getApiToken -tokenScope node-sync
 ADD_TRIES, ADD_WAIT = 6, 5  # a panel just installed may still be starting
 NEW_ADOPT_TRIES = 3  # an existing 3x-ui's inbounds, before KERBEROS makes one
-REALITY_SITES = ("www.microsoft.com", "www.apple.com", "www.nvidia.com", "www.amd.com",
-                 "www.samsung.com")  # fmt: skip
 RESERVE_REMARK = t("names.reserve")  # K48 names it by its country after the balancer
 SETTING_KEYS = ("subJsonEnable", "subJsonAutoDetect", "subJsonUserAgentRegex",
                 "subJsonObservatory", "subJsonRules", "subJsonRoutingRules",
@@ -373,11 +371,12 @@ def valid_ip(value: str) -> bool:
     return True
 
 
-def reality_site(address: str) -> str:
-    """The foreign site of a Reality inbound KERBEROS makes on the reserve: one of a short
-    list, by the sha256 of the reserve's address, the same on every run."""
-    digest = hashlib.sha256(address.encode("utf-8")).digest()
-    return REALITY_SITES[digest[0] % len(REALITY_SITES)]
+def own_site(ipv4: str) -> str:
+    """The Reality target of the reserve's own stub site: its public IPv4 and the port of
+    the stub (K45: a node of 3x-ui takes no pushed target on loopback)."""
+    from kerberos.fixes.xui_self_steal import STUB
+
+    return f"{ipv4}:{STUB.rpartition(':')[2]}"
 
 
 def free_port(wanted: int, busy: list[int]) -> Optional[int]:
@@ -389,22 +388,21 @@ def free_port(wanted: int, busy: list[int]) -> Optional[int]:
     return None
 
 
-def new_inbound(main: dict, node_id: int, port: int, keys: dict, site: str,
+def new_inbound(main: dict, node_id: int, port: int, keys: dict, domain: str, target: str,
                 short_ids: list[str]) -> dict:  # fmt: skip
     """The inbound of the main's kind for a reserve that has none: protocol, settings
     without clients (part 2 attaches them), the main's transport and sniffing; Reality
-    with its own key pair and short ids, for a foreign site."""
+    with its own key pair and short ids, on the reserve's own domain and site from the
+    start (K50): `target` is that site, only the domain is in its names."""
     settings = {k: v for k, v in (main.get("settings") or {}).items() if k != "clients"}
     settings["clients"] = []
     stream = json.loads(json.dumps(main.get("streamSettings") or {}))
     reality = stream.get("realitySettings")
     if isinstance(reality, dict):
         reality.update(privateKey=keys["privateKey"], shortIds=list(short_ids),
-                       serverNames=[site])  # fmt: skip
+                       serverNames=[domain])  # fmt: skip
         # target from v2.8, dest before it: the word of the main stays (§7.6)
-        reality["dest" if "dest" in reality and "target" not in reality else "target"] = (
-            f"{site}:443"
-        )
+        reality["dest" if "dest" in reality and "target" not in reality else "target"] = target
         inner = reality.get("settings")
         if isinstance(inner, dict):
             inner["publicKey"] = keys["publicKey"]
@@ -416,9 +414,10 @@ def new_inbound(main: dict, node_id: int, port: int, keys: dict, site: str,
 
 
 def create_inbound(client: Any, change: dict, save: Callable[[], None], view: dict,
-                   busy: list[int]) -> Optional[str]:  # fmt: skip
+                   busy: list[int], domain: str, ipv4: str) -> Optional[str]:  # fmt: skip
     """No inbound of the main's kind on the new node: KERBEROS makes one there through this
-    panel. None: made and it is the reserve; else why not (the node stays)."""
+    panel, on the reserve's own `domain` and its site on `ipv4` (K50). None: made and it is
+    the reserve; else why not (the node stays)."""
     params, details = change["params"], change["details"]
     main = next((i for i in client.inbounds() if i["id"] in params["mains"]), None)
     if main is None:
@@ -428,8 +427,8 @@ def create_inbound(client: Any, change: dict, save: Callable[[], None], view: di
         return "port_busy"
     keys = client.new_x25519()
     short_ids = [secrets.token_hex(8), secrets.token_hex(8)]
-    site = reality_site(params["newServer"]["address"])
-    made = client.add_inbound(new_inbound(main, view["id"], port, keys, site, short_ids))
+    made = client.add_inbound(new_inbound(main, view["id"], port, keys, domain, own_site(ipv4),
+                                          short_ids))  # fmt: skip
     details["inboundCreated"] = made["id"]
     params.update(reserve=made["id"], reserveTag=made["tag"])
     save()
