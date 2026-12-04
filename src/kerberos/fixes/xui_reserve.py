@@ -8,12 +8,12 @@ reserve is another node of the same multi-node panel: one shared client record (
 is attached to the main inbound and to the reserve's, so both reach the same subscription.
 
 KERBEROS attaches the clients of the main inbounds to the reserve inbound, makes the JSON
-subscription what Happ gets on the plain URL (the auto-detection with a regex that matches
-Happ, with the probe of this panel, K26, and the full rules and DNS of KERBEROS, K49), and adds
-the balancer «🔄 Авто» (K48; «KERBEROS авто» before): leastLoad with the reserve weighing
-more, so the main goes first and the reserve takes over when the probe of the main fails (a
-lower weight is picked more often: 3x-ui's own help, `weightsHelp`). Before v3.8 the panel
-keeps no weights.
+subscription what Happ and Incy get on the plain URL (the auto-detection with a regex that
+matches both, K54, with the probe of this panel, K26, and the full rules and DNS of KERBEROS,
+K49), and adds the balancer «🔄 Авто» (K48; «KERBEROS авто» before): leastLoad with the
+reserve weighing more, so the main goes first and the reserve takes over when the probe of
+the main fails (a lower weight is picked more often: 3x-ui's own help, `weightsHelp`).
+Before v3.8 the panel keeps no weights.
 
 The emails of the clients are the users' own: they live in a snapshot file (0600), never in
 run.json.
@@ -51,8 +51,16 @@ FIX = "xui.reserve"
 REMARK = t("names.auto")  # K48; K47 called it «KERBEROS авто»
 STRATEGY = "leastLoad"
 RESERVE_WEIGHT = 100.0  # the main weighs 1 (no entry): picked first while its probe passes
-HAPP_REGEX = r"(?i)\bhapp\b"  # the matcher 3x-ui itself uses for Happ (internal/sub/happ.go)
+# K54: the JSON subscription, and «🔄 Авто» with it, goes to the User-Agents this regex
+# matches (internal/sub/controller.go): Happ (`Happ/…`, internal/sub/happ.go) and Incy
+# (`INCY/<version>/<platform>`, internal/sub/incy.go), both of which take full Xray configs.
+UA_REGEX = r"(?i)\b(?:happ|incy)\b"
+UA_SUFFIX = r"|(?i:\b(?:happ|incy)\b)"  # joined to a regex of the person's own
+HAPP_REGEX = r"(?i)\bhapp\b"  # KERBEROS's own of K37–K53: replaced without a question
+HAPP_SUFFIX = r"|(?i:\bhapp\b)"  # what K37–K53 joined to the person's regex
 HAPP_AGENT = "Happ/3.0.0"
+INCY_AGENT = "INCY/1.0/ios"
+UA_KEYS = ("subJsonAutoDetect", "subJsonUserAgentRegex")  # read for xui.sub_json_incy
 NODE_NAME = "kerberos-reserve"
 ADOPT_TRIES, ADOPT_WAIT = 12, 5  # the panel adopts a new node's inbounds at its next sync
 # K39: the release KERBEROS installs on a new reserve server (tech.md §7.6 «Новый сервер»).
@@ -124,10 +132,13 @@ def summary(inbounds: list[dict], node_inbounds: list[dict], nodes: list[dict],
     main = mains(inbounds)
     if not main:
         return None
+    names = xui_names.summary(
+        inbounds, node_inbounds, nodes, balancers, view if writable else None, mark
+    )
     return {
-        "names": xui_names.summary(
-            inbounds, node_inbounds, nodes, balancers, view if writable else None, mark
-        ),
+        "names": names,
+        # K54: the regex of the JSON subscription under the balancer of KERBEROS
+        "incy": incy_gap(view) if names and names["writable"] else None,
         "supported": balancers is not None,  # v3.7+
         "writable": writable and balancers is not None,
         "mains": [i["id"] for i in main],
@@ -194,11 +205,42 @@ def own_stub(target: str, address: str) -> bool:
 
 
 # -- the settings of the JSON subscription -----------------------------------------
-def matches_happ(regex: str) -> bool:
+def matches_agent(regex: str, agent: str) -> bool:
     try:
-        return re.search(regex, HAPP_AGENT) is not None
+        return re.search(regex, agent) is not None
     except re.error:
         return False
+
+
+def matches_clients(regex: str) -> bool:
+    """K54: both apps that take full Xray configs get the JSON subscription."""
+    return matches_agent(regex, HAPP_AGENT) and matches_agent(regex, INCY_AGENT)
+
+
+def wanted_regex(regex: str) -> Optional[str]:
+    """What `subJsonUserAgentRegex` gets (K54); None: it stays. Empty or KERBEROS's own
+    Happ-only value: the regex of KERBEROS. The person's own that misses Happ or Incy: theirs
+    with the KERBEROS part joined, once; the Happ-only part K37–K53 joined is replaced."""
+    regex = (regex or "").strip()
+    if not regex or regex == HAPP_REGEX:
+        return UA_REGEX
+    if matches_clients(regex):
+        return None
+    tail = ")" + HAPP_SUFFIX
+    if regex.startswith("(?:") and regex.endswith(tail) and len(regex) > len(tail) + 3:
+        regex = regex[3 : -len(tail)]
+    return f"(?:{regex}){UA_SUFFIX}"
+
+
+def incy_gap(view: Optional[dict]) -> Optional[dict]:
+    """K54: what xui.sub_json_incy needs of the settings the API read; None: nothing to say
+    (not read, or the JSON subscription is not served on the plain URL at all)."""
+    if not view or "subJsonUserAgentRegex" not in view:
+        return None
+    if not (truthy(view.get("subJsonEnable")) and truthy(view.get("subJsonAutoDetect"))):
+        return None
+    regex = str(view.get("subJsonUserAgentRegex") or "").strip()
+    return {"ok": wanted_regex(regex) is None, "kerberos": regex in ("", HAPP_REGEX)}
 
 
 def wanted_settings(view: dict, probe: dict, domains: Sequence[str] = ()) -> dict:
@@ -213,11 +255,9 @@ def wanted_settings(view: dict, probe: dict, domains: Sequence[str] = ()) -> dic
         changes["subJsonEnable"] = True
     if not truthy(view.get("subJsonAutoDetect")):
         changes["subJsonAutoDetect"] = True
-    regex = str(view.get("subJsonUserAgentRegex") or "").strip()
-    if not regex:
-        changes["subJsonUserAgentRegex"] = HAPP_REGEX
-    elif not matches_happ(regex):
-        changes["subJsonUserAgentRegex"] = f"(?:{regex})|(?i:\\bhapp\\b)"
+    regex = wanted_regex(str(view.get("subJsonUserAgentRegex") or ""))
+    if regex is not None:
+        changes["subJsonUserAgentRegex"] = regex
     changes.update(xui_names.settings_changes(view, probe))
     if str(view.get("subJsonRoutingRules") or "").strip():
         return changes  # the person's JSON routing profile: 3x-ui takes neither rules nor DNS
