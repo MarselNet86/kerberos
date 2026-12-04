@@ -572,6 +572,7 @@ def choose_xui_reserve(app: App, session: Session, item: PlanItem, asked: bool =
         return
     if choice == "add":
         if ask_reserve_server(app, session, item, title):
+            ask_whois_for_names(app, session, title)
             return
         choice = ""  # Esc in the form: no reserve, as before the question
     chosen = next((c for c in item.params.get("candidates") or []
@@ -584,6 +585,21 @@ def choose_xui_reserve(app: App, session: Session, item: PlanItem, asked: bool =
     session.data.get("secrets", {}).pop("xui.reserve", None)
     item.selected = chosen is not None
     drop_reserve_domain(session)
+    if chosen is not None:
+        ask_whois_for_names(app, session, title)
+
+
+def ask_whois_for_names(app: App, session: Session, title: str) -> None:
+    """K48: with a reserve the servers are two, and the names in Happ go by their countries:
+    whois is asked here when S5 did not ask it (no other node yet). Esc keeps no answer."""
+    from kerberos.screens.check import ask_whois
+
+    state = app.env.state
+    if state is None or state.answers().get("whois") is not None:
+        return
+    answer = ask_whois(app, session, title)
+    if answer is not None:
+        state.remember(whois=answer)
 
 
 def drop_reserve_domain(session: Session) -> None:

@@ -115,6 +115,24 @@ class Collector:
             except schema.BadAnswer:
                 self.progress.set(uuid, "watch", "failed")
 
+    def reserve_ips(self, data: CheckInput) -> list[str]:
+        """K48: the IPv4 of the reserves under the balancer of KERBEROS on 3x-ui: whois tells
+        their countries for the names in Happ."""
+        from kerberos.fixes.xui_names import first_ipv4
+
+        names = ((self.snapshot.panel_info or {}).get("reserve") or {}).get("names") or {}
+        found = []
+        for member in names.get("members") or []:
+            address = member["address"]
+            if not address:
+                continue
+            if first_ipv4(address, data.dns) is None:
+                self.resolve_into(data, address)
+            ip = first_ipv4(address, data.dns)
+            if ip:
+                found.append(ip)
+        return found
+
     def candidate_names(self) -> list[str]:
         names = [self.snapshot.panel_domain or ""]
         for data in self.nodes:
@@ -192,8 +210,8 @@ class Collector:
             self.sites(data, item)
             self.outside(data, item)
         if self.whois_allowed:
-            addresses = [n.ipv4 for n in self.nodes if n.ipv4]
-            data.asn = self.env.whois.lookup(addresses) if addresses else {}
+            addresses = [n.ipv4 for n in self.nodes if n.ipv4] + self.reserve_ips(data)
+            data.asn = self.env.whois.lookup(sorted(set(addresses))) if addresses else {}
         host = self.env.host
         if host is not None:
             from kerberos.agent import parse_sshd_t

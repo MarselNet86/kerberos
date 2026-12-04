@@ -690,7 +690,8 @@ class AccessScreen:
                               style="muted"))  # fmt: skip
         whois = self.whois_answer() if self.asks_whois() else None
         if whois is not None:
-            lines.append(Text(t("access.answer.whois." + ("yes" if whois else "no")),
+            suffix = ".xui" if self.local else ""  # K48: on 3x-ui whois tells the countries
+            lines.append(Text(t("access.answer.whois." + ("yes" if whois else "no") + suffix),
                               style="muted"))  # fmt: skip
 
         def handle(key: str) -> Optional[str]:
@@ -721,8 +722,10 @@ class AccessScreen:
         return answer
 
     def asks_whois(self) -> bool:
-        """whois only matters with two nodes and more (§10.2, theme 1)."""
-        return len(self.nodes) >= 2
+        """whois only matters with two servers and more (§10.2, theme 1)."""
+        from kerberos.screens.check import two_servers
+
+        return len(self.nodes) >= 2 or (self.local and two_servers(self.session))
 
     def ask_admin(self, previous: Optional[dict] = None) -> dict:
         """§8.5: which key keeps the person's own access; the last answer is preselected."""

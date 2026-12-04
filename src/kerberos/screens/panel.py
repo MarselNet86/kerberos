@@ -626,6 +626,12 @@ def open_xui(app: App, location: Optional[PanelLocation]) -> Any:
         location = PanelLocation(api=url, version="?", kind="3x-ui")
     app.env.masker.register(location.panel_domain)
     client = XuiClient(location.api, app.env.xui_transport, app.env.clock, location.panel_domain)
+    if app.env.state is not None:
+        from kerberos.fixes.journal import RunStore
+        from kerberos.fixes.xui_names import marks
+
+        store = RunStore(app.env.state, app.env.clock)
+        client.marks = lambda: marks(store.runs())  # K48: what KERBEROS made here
     if not xui_login_form(app, client, location):
         return BACK
     return location, client

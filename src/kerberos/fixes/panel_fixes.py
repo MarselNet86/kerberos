@@ -314,18 +314,53 @@ class PanelFixes:
         return change
 
     def xui_names(self, item: Any) -> Change:
-        """K47: the main as «KERBEROS основной», the template of names without the email and
-        the probe of SE-auto under the balancer of KERBEROS (§7.6 «Имена в подписке»)."""
+        """K47, K48: the configs under the balancer of KERBEROS by the countries of their
+        servers, the template of names without the email and the probe of SE-auto (§7.6
+        «Имена в подписке»)."""
         from kerberos.fixes import xui_names
 
         change = self.change("xui.sub_names", item.target, {})
         self.current = change
         rng = random.Random("probe") if self.env.demo else random.SystemRandom()
         refusal = xui_names.write(self.client, change, self.engine.save,
-                                  subscription.new_probe(rng))  # fmt: skip
+                                  subscription.new_probe(rng), self.server_countries,
+                                  self.client.marks())  # fmt: skip
         if refusal:
             raise Refused(refusal)
         return change
+
+    def server_countries(self, addresses: list[str]) -> dict:
+        """K48: {address: country code} of the servers by whois, "" for this server, only
+        with the person's consent (§10.2, topic 1). What whois tells joins the data the
+        findings after are counted on, so the check sees the same names."""
+        from kerberos.fixes import xui_names
+
+        state, whois = self.env.state, getattr(self.env, "whois", None)
+        if whois is None or state is None or state.answers().get("whois") is not True:
+            return {}
+        data = self.session.data.get("input")
+        dns = dict(data.dns) if data is not None else {}
+        for address in addresses:
+            if xui_names.first_ipv4(address, dns) is None:
+                dns[address.lower().rstrip(".")] = self.env.prober.resolve(address)
+        main_ip = self.this_server_ip()
+        ips = [ip for ip in [main_ip, *(xui_names.first_ipv4(a, dns) for a in addresses)] if ip]
+        known = dict(data.asn or {}) if data is not None else {}
+        missing = sorted({ip for ip in ips if ip not in known})
+        if missing:
+            known.update(whois.lookup(missing))
+        if data is not None:
+            data.asn = known
+            data.dns.update(dns)
+        return xui_names.countries(known, dns, main_ip, addresses)
+
+    def this_server_ip(self) -> Optional[str]:
+        """The public IPv4 of this 3x-ui server (§7.6: its one node)."""
+        data = self.session.data.get("input")
+        if data is not None and data.nodes and data.nodes[0].ipv4:
+            return data.nodes[0].ipv4
+        snapshot = self.session.snapshot
+        return snapshot.nodes[0].address if snapshot is not None and snapshot.nodes else None
 
     def reality_port(self, item: Any) -> Change:
         """K46: Reality of this server or of a reserve to 443 (§7.6 «Reality на 443»)."""
@@ -406,7 +441,8 @@ class PanelFixes:
             if refusal:
                 raise Refused(refusal)
         refusal = xui_reserve.write(self.client, change, self.engine.save, keep,
-                                    subscription.new_probe(rng), token)  # fmt: skip
+                                    subscription.new_probe(rng), token, self.server_countries,
+                                    self.client.marks().get("named") or {})  # fmt: skip
         if refusal:
             raise Refused(refusal)
         return change
