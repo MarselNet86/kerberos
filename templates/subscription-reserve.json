@@ -512,7 +512,7 @@
   },
   "burstObservatory": {
     "pingConfig": {
-      "timeout": "5s",
+      "timeout": "10s",
       "interval": "60s",
       "sampling": 1,
       "httpMethod": "HEAD",
