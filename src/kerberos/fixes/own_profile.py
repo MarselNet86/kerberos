@@ -2,8 +2,8 @@
 
 Remnawave 2.8.1 and 3.4.11 keep inbound tags unique across the panel, not per profile:
 a node that leaves a shared profile gets new tags, and with them new hosts and a place
-in the squads. The Reality key, shortIds and old names come along, so a client with the
-old subscription still gets in through the new inbound until finalization.
+in the squads. The Reality key and shortIds come along; the old names do not (K50): only
+the own domain is a name of its Reality.
 """
 
 from __future__ import annotations

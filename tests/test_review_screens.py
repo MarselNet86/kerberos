@@ -9,6 +9,7 @@ import re
 import pytest
 from helpers import (
     S4_KEYS,
+    before_v63,
     flat,
     login_keys,
     make_app,
@@ -143,6 +144,7 @@ def test_finalize_consent_at_80x24_has_its_own_keys():
     keys = on("nl-1", "self_steal", "d", *"nl-1.example.com")
     app, term, code = run_fix(keys + ["enter", "enter", "enter", "enter"], height=30)
     assert code == EXIT_OK
+    before_v63(app)  # K50: only a run before v63 has anything to finalize
     app.env.clock.advance(24 * 3600 + 1)
     term.height = 24
     term.feed("down", "esc")  # the panel takes the token the fix run saved
@@ -176,18 +178,17 @@ def test_s9_counts_what_did_not_apply():
     assert t("s9.failed", n=1) in first
 
 
-def test_finalize_is_automatic_on_s9_only_with_a_timer():
-    # The demo panel server has no systemd-run: the timer is not set (§10.4 step 6).
+def test_s9_has_nothing_to_finalize_after_own_domain():
+    """K50: «Свой домен» leaves no old name: «Дальше» names the rollback, no finalization."""
     keys = on("nl-1", "self_steal", "d", *"nl-1.example.com")
     app, term, code = run_fix(keys + ["enter", "enter", "enter", "enter"], height=30)
     assert code == EXIT_OK
     run = last_run(app)
-    assert run["pending"] and run.get("finalizeTimer") is None
-    assert not seen(term, t("s9.finalize.auto"))
+    assert run["pending"] == [] and not run.get("finalizeTimer")
     first = titled(term, "done.title")[0]
     lines = [line.strip() for line in body_lines(first)]
-    command = f"sudo {LAUNCHER} finalize {run['runId']}"
-    assert lines[lines.index(t("s9.finalize")) + 1] == command
+    assert not any("finalize" in line for line in lines)
+    assert lines[lines.index(t("done.rollback")) + 1] == f"sudo {LAUNCHER} rollback {run['runId']}"
 
 
 def test_a_change_that_did_not_roll_back_is_never_shown_as_rolled_back():
@@ -282,14 +283,14 @@ def test_waiting_domains_leave_the_plan_its_rows():
     assert record in flat(plan), "the record of the current row, in full"
 
 
-def test_finalize_line_shows_only_with_a_marked_own_domain():
-    app, term, _code = run_fix(["esc", "q", "enter"], width=100, height=30)
-    assert not seen(term, t("plan.finalize.auto")) and not seen(term, t("plan.finalize.manual"))
+def test_plan_has_no_finalization_line_and_f_does_nothing():
+    """K50: nothing is left to finalize, so S7 says nothing of it and has no key for it."""
     keys = on("nl-1", "self_steal", "d", *"nl-1.example.com")
     app, term, _code = run_fix(keys + ["enter", "f", "esc", "q", "enter"], width=100, height=30)
     plan = titled(term, "plan.title")
-    assert flat(t("plan.finalize.auto")) in flat(plan[-2]), "automatic by default (K25)"
-    assert flat(t("plan.finalize.manual")) in flat(plan[-1]), "f: by hand"
+    assert flat(plan[-2]) == flat(plan[-1]), "f changes nothing"
+    assert not any("kerberos finalize" in flat(f) or "через сутки" in flat(f) for f in plan)
+    assert "f " not in t("help.s7")
 
 
 # -- UX 5, 17: 3x-ui ------------------------------------------------------------------

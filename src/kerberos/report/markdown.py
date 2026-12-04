@@ -8,7 +8,15 @@ from typing import Callable, Optional
 from kerberos.copy import TEXT, t
 from kerberos.fixes.model import TOPICS, Run
 from kerberos.report.areas import label_key
-from kerberos.report.view import action, change_target, details, fill, problems, target_label
+from kerberos.report.view import (
+    action,
+    change_target,
+    details,
+    fill,
+    problems,
+    target_label,
+    variant,
+)
 
 
 def kept_packages(changes: list) -> str:
@@ -57,7 +65,7 @@ def render(run: Run, mask: Optional[Callable[[str], str]] = None) -> str:
         for item in part:
             title = fill(f"check.{item['checkId']}.title", item["evidence"])
             lines.append(f"- ● {t('risk.' + item['risk'])} · {target_label(item, names)} · {title}")
-            threat = TEXT.get(f"check.{item['checkId']}.threat", "")
+            threat = TEXT.get(variant(f"check.{item['checkId']}.threat", item["evidence"]), "")
             if threat:
                 lines.append("  - " + t("report.threat", text=threat))
             lines.append("  - " + action(item)[0])

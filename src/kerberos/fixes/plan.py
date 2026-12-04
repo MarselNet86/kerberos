@@ -35,6 +35,8 @@ NODE_ORDER = (
     "watch.install",
 )
 PANEL_ORDER = (
+    # K50: foreign names out of Reality first; nothing else of the panel depends on them.
+    "reality.own_names",
     "reserve",
     "sub.template",
     "sub.ping_type",
@@ -60,7 +62,7 @@ PANEL_ORDER = (
     "xui.panel_hide",
 )
 # Fixes of a node that live in the panel: no agent access is needed for them.
-PANEL_NODE_FIXES = {"xhttp.padding", "xui.reality_port"}
+PANEL_NODE_FIXES = {"xhttp.padding", "xui.reality_port", "reality.own_names"}
 # Fixes that wait for input in S7: a domain with matching DNS, a confirmed list of nets,
 # the login of the portal (§10.10).
 NEEDS_INPUT = {"self_steal", "cdn.edge_only", "panel.portal", "xui.reserve"}
@@ -99,6 +101,7 @@ IMPLEMENTED = {
     "xui.reserve",
     "xui.reality_port",
     "xui.sub_names",
+    "reality.own_names",
 }
 # Low risk, yet marked by default: the 3x-ui panel on an IP (K31), the owner's config of the
 # server (K35) and the names and probe of the reserve (K47), which the owner wants at once.
@@ -314,6 +317,7 @@ def build_plan(
     xui_subscription.plan(items, data)  # K33: the person's own profile, the ping type
     reserve_plan(items, data)  # K37: the reserve of 3x-ui waits for its choice
     port_plan(items, findings, data)  # K46: Reality on 443
+    own_names_plan(items, findings)  # K50: foreign names next to the own domain
     node_index = {n.node.uuid: i for i, n in enumerate(data.nodes)}
     return sorted(items.values(), key=lambda i: order_key(i, node_index))
 
@@ -351,6 +355,23 @@ def port_plan(items: dict, findings: list[Finding], data: CheckInput) -> None:
         if (facts.get("firewall") or {}).get("ufw") == "active":
             item.blocked = "ufw_active"
         item.selected = item.blocked is None and item.params["made"]
+
+
+def own_names_plan(items: dict, findings: list[Finding]) -> None:
+    """K50: the foreign names of a server, and the inbound of a reserve, as the check saw
+    them; the address names the server on the screens."""
+    for item in items.values():
+        if item.fix_id != "reality.own_names":
+            continue
+        found = [f for f in findings if f["target"] == item.target and not f["ok"]
+                 and f["fixId"] == "reality.own_names"]  # fmt: skip
+        foreign: list = []
+        for finding in found:
+            foreign += [n for n in finding["evidence"].get("foreign") or [] if n not in foreign]
+        ref = item.target.partition(":")[2]
+        ids = [f["evidence"]["id"] for f in found if f["evidence"].get("id") is not None]
+        item.params.update(foreign=foreign, address=reserve_address(ref) or "",
+                           inbound=ids[0] if ids else None)  # fmt: skip
 
 
 def panel_item(items: dict, finding: Finding, data: CheckInput) -> None:

@@ -95,9 +95,7 @@ def test_template_is_filled_and_the_node_keeps_its_own(current, seed):
         assert new["tag"] == old["tag"]
         assert settings["privateKey"] == old_settings["privateKey"]
         assert [s for s in settings["shortIds"] if s] == [s for s in old_settings["shortIds"] if s]
-        assert settings["serverNames"] == [DOMAIN] + [
-            n for n in old_settings["serverNames"] if n != DOMAIN
-        ]
+    assert settings["serverNames"] == [DOMAIN], "no old name, no foreign SNI (K50)"
     old_hy = next((i for i in current["inbounds"] if is_hysteria(i)), None)
     new_hy = next(i for i in built["inbounds"] if is_hysteria(i))
     if old_hy:
@@ -119,12 +117,21 @@ def test_building_twice_changes_nothing(current, seed):
 
 
 @given(profiles(), st.integers(0, 2**31))
-def test_finalization_leaves_the_own_domain_only(current, seed):
+def test_a_built_profile_has_nothing_left_to_finalize(current, seed):
     built = build_profile(current, "nl-1", DOMAIN, random.Random(seed))
+    assert server_names(built) == [DOMAIN]
+    assert finalize_profile(built, DOMAIN) == built
+
+
+@given(profiles(), st.integers(0, 2**31))
+def test_finalization_of_a_run_before_v63_leaves_the_own_domain_only(current, seed):
+    built = build_profile(current, "nl-1", DOMAIN, random.Random(seed))
+    for inbound in built["inbounds"]:
+        if is_reality(inbound):
+            inbound["streamSettings"]["realitySettings"]["serverNames"].append("www.example.net")
     final = finalize_profile(built, DOMAIN)
     assert server_names(final) == [DOMAIN]
     assert finalize_profile(final, DOMAIN) == final
-    assert build_profile(current, "nl-1", DOMAIN, random.Random(seed), finalized=True) == final
 
 
 def test_new_node_gets_new_tags_and_a_valid_key():

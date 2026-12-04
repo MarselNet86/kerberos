@@ -1,10 +1,11 @@
-"""Finalization of self-steal after 24 hours (tech.md §10.4 step 6, §7.3).
+"""Finalization of self-steal after 24 hours, for runs before v63 (tech.md §10.4 step 6, §7.3).
 
 Old server names leave `serverNames`; clients that did not refresh their
 subscription in a day stop connecting through this node. Run by hand
-(`kerberos finalize`, reminded on S1) or by a systemd timer on the panel
-server that signs in with the API token S2 saved (an API token cannot
-create another one, §7.3).
+(`kerberos finalize`, reminded on S1) or by the systemd timer such a run set on the
+panel server, which signs in with the API token S2 saved (an API token cannot create
+another one, §7.3). Since v63 «Свой домен» leaves no old name (K50): nothing new is
+pending, and no timer is set any more.
 """
 
 from __future__ import annotations
@@ -105,25 +106,6 @@ def finalize_xui(client: Any, store: RunStore, run: dict, item: dict) -> None:
         change["details"]["writtenPath"] = save_snapshot(
             store, run["runId"], f"xui-reality-{change['changeId'][:8]}-final", written
         )
-
-
-def schedule(app: Any, run: dict, launcher: str) -> bool:
-    """«Сделать автоматически»: a systemd timer for the run, with the saved API token.
-
-    `finalizeTimer` names the timer only when there is one: S9 says «automatic» by it.
-    """
-    store = RunStore(app.env.state, app.env.clock)
-    run["finalizeTimer"] = None
-    if store.state.read_panel_token() is None:
-        store.save(run)
-        return False  # nothing the timer could sign in with
-    unit = f"kerberos-finalize-{run['runId']}"
-    result = app.env.host.run(["systemd-run", "--on-active=24h", "--unit", unit, launcher,
-                               "finalize", run["runId"]])  # fmt: skip
-    if result.ok:
-        run["finalizeTimer"] = unit
-    store.save(run)
-    return result.ok
 
 
 def unattended(store: RunStore, transport: Any, clock: Clock, run_id: Optional[str]) -> int:

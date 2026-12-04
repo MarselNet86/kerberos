@@ -2,7 +2,7 @@
 
 import json
 
-from helpers import S4_KEYS, login_keys, make_app, on, seen
+from helpers import S4_KEYS, before_v63, login_keys, make_app, on, seen
 
 from kerberos.checks import spec
 from kerberos.copy import t
@@ -65,7 +65,7 @@ def test_self_steal_moves_the_node_to_its_domain():
     reality = reality_of(profile_of(panel, "nl-1"))
     settings = reality["streamSettings"]["realitySettings"]
     assert settings["dest"] == "127.0.0.1:8445"
-    assert settings["serverNames"] == ["nl-1.example.com", "www.example.net"]
+    assert settings["serverNames"] == ["nl-1.example.com"], "no old name, no foreign SNI (K50)"
     assert settings["privateKey"] == key_before["privateKey"]
     assert reality["tag"] == "VLESS-REALITY-NL1"
     hy2 = next(i for i in profile_of(panel, "nl-1")["inbounds"] if i["type"] == "hysteria")
@@ -84,7 +84,8 @@ def test_self_steal_moves_the_node_to_its_domain():
         i for i, entry in enumerate(log) if entry == ("POST", "/hosts")
     ), "copies first"
     run = store_of(app).runs()[0]
-    assert len(run["pending"]) == 1 and run["pending"][0]["domain"] == "nl-1.example.com"
+    assert run["pending"] == [] and not run.get("finalizeTimer"), "nothing to finalize (K50)"
+    assert not any(c[:1] == ("systemd-run",) for c in app.env.host.calls)
     for warning in ("fix.self_steal.warning", "fix.profile.warning"):
         assert seen(term, t(warning))
     assert seen(term, t("fix.mount.warning", node="nl-1"))
@@ -204,6 +205,7 @@ def test_finalization_after_a_day_and_twice_changes_nothing():
     panel, nodes = fleet()
     app, _term, _code = run_fix(domain_keys(NL1_SELF_STEAL, "nl-1.example.com") + APPLY,
                                 panel, nodes)  # fmt: skip
+    before_v63(app, panel)  # K50: only runs before v63 have anything to finalize
     store = store_of(app)
     assert due_items(store, app.env.clock.now()) == []
     app.env.clock.advance(24 * 3600)
@@ -221,20 +223,21 @@ def test_finalization_after_a_day_and_twice_changes_nothing():
 
 
 def test_unattended_finalization_with_the_saved_token():
+    """A timer a run before v63 set still finalizes it; a run of v63 sets none (K50)."""
     from kerberos.demo.fleet import build_host
     from kerberos.host import CommandResult
 
     panel, nodes = fleet()
     host = build_host()
-    host.on(["systemd-run"], CommandResult(0))  # the timer is set
+    host.on(["systemd-run"], CommandResult(0))  # a timer could be set
     keys = TO_PLAN + domain_keys(NL1_SELF_STEAL, "nl-1.example.com") + APPLY
-    app, term = make_app(keys, panel=panel, nodes=list(nodes.values()), height=46, host=host)
+    app, _term = make_app(keys, panel=panel, nodes=list(nodes.values()), height=46, host=host)
     app.run("fix")
+    assert not any(c[:1] == ("systemd-run",) for c in app.env.host.calls)
     store = store_of(app)
-    run = store.runs()[0]
-    assert run["finalizeTimer"] and not (store.path(run["runId"]) / "finalize.token").exists()
-    assert any(c[:1] == ("systemd-run",) for c in app.env.host.calls)
-    assert seen(term, t("s9.finalize.auto"))
+    run = before_v63(app, panel)
+    assert server_names(profile_of(panel, "nl-1")["config"]) == ["nl-1.example.com",
+                                                                 "www.example.net"]  # fmt: skip
     app.env.clock.advance(24 * 3600 + 1)
     assert unattended(store, panel, app.env.clock, run["runId"]) == 0
     assert server_names(profile_of(panel, "nl-1")["config"]) == ["nl-1.example.com"]
@@ -252,6 +255,7 @@ def test_unattended_finalization_without_a_saved_token_waits_for_the_person():
     app, _term = make_app(keys, panel=panel, nodes=list(nodes.values()), height=46, host=host)
     app.run("fix")
     store = store_of(app)
+    before_v63(app, panel)
     app.env.state.panel_token.unlink()  # the person removed it
     app.env.clock.advance(24 * 3600 + 1)
     assert unattended(store, panel, app.env.clock, store.runs()[0]["runId"]) == 3

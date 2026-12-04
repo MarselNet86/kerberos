@@ -13,6 +13,7 @@ import binascii
 import copy
 import ipaddress
 import json
+import random
 import re
 import secrets
 from typing import Any, Callable, Optional, Union
@@ -646,9 +647,21 @@ class FakeXui:
 
     def _proxy(self, item: dict) -> dict:
         node = next((n for n in self.nodes if n["id"] == item.get("nodeId")), None)
-        return {"tag": "proxy", "protocol": item["protocol"],
-                "settings": {"address": node["address"] if node else "server",
-                             "port": item["port"]}}  # fmt: skip
+        proxy = {"tag": "proxy", "protocol": item["protocol"],
+                 "settings": {"address": node["address"] if node else "server",
+                              "port": item["port"]}}  # fmt: skip
+        stream = item["streamSettings"]
+        stream = json.loads(stream) if isinstance(stream, str) else stream
+        if stream.get("security") == "reality":
+            # json_service.go: a random name of serverNames for every document (K50 found
+            # an old foreign name handed out this way to part of the clients).
+            names = (stream.get("realitySettings") or {}).get("serverNames") or []
+            pick = self.__dict__.setdefault("_pick", random.Random(0))
+            proxy["streamSettings"] = {
+                "network": stream.get("network"), "security": "reality",
+                "realitySettings": {"serverName": pick.choice(names) if names else ""},
+            }  # fmt: skip
+        return proxy
 
     # -- the Xray template (§7.6 «Шаблон Xray», K35) ----------------------------
     @property

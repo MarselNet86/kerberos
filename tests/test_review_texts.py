@@ -6,7 +6,7 @@ the names of the sections below) through the fake terminal.
 
 from datetime import datetime
 
-from helpers import S4_KEYS, TOKEN, flat, login_keys, make_app, on, seen, typed
+from helpers import S4_KEYS, TOKEN, before_v63, flat, login_keys, make_app, on, seen, typed
 
 from kerberos.copy import plural, t
 from kerberos.demo.fleet import build_nodes, build_panel
@@ -72,10 +72,13 @@ def run_check(nodes=None, state=None, extra=ALL_NODES, panel=None):
 
 
 def fix_with_self_steal(nodes=None):
+    """«Свой домен» on nl-1, left as a run before v63 left it: the only kind that still has
+    old names to finalize (K50)."""
     keys = TO_PLAN + on("nl-1", "self_steal", "d")
     keys += list("nl-1.example.com") + ["enter"] + APPLY
     app, term = make_app(keys, nodes=nodes, height=46)
     assert app.run("fix") == EXIT_OK
+    before_v63(app)
     return app, term
 
 
@@ -202,7 +205,7 @@ def test_3xui_finalize_lists_what_stays_and_what_goes():
     keys += APPLY[:2] + ["enter"] + APPLY[2:]  # K31: the login at the panel's new link
     app, term = make_app(keys, panel_kind=None, height=44)
     assert app.run("fix") == EXIT_OK
-    name = store_of(app).runs()[0]["pending"][0]["nodeName"]
+    name = before_v63(app)["pending"][0]["nodeName"]  # K50: a run before v63
     app.env.clock.advance(25 * 3600)
     term.feed(*(XUI_LOGIN + ["x"]))
     assert app.run("finalize") == EXIT_OK

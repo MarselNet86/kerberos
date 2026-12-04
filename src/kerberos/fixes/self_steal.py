@@ -2,7 +2,8 @@
 
 Steps, each a journaled change: the site and certificate on the node; the
 letsencrypt volume if the node container lacks it; the profile from the
-template; its new inbound switched on at the node (the panel runs only the
+template, the own domain the only name of its Reality (K50: no old name, no foreign SNI,
+nothing to finalize); its new inbound switched on at the node (the panel runs only the
 inbounds active there); the new inbound in the squads; copies of hosts with the new SNI,
 then the old hosts disabled (never before the copies exist); a check from
 the panel server. A failure undoes what was done, in reverse order: the step
@@ -15,7 +16,6 @@ from __future__ import annotations
 import copy
 import random
 import uuid
-from datetime import timedelta
 from typing import Any, Optional
 
 from kerberos.checks import is_ip, spec
@@ -30,7 +30,6 @@ from kerberos.nodes.transport import NodeAgentError, TransportError
 from kerberos.panel.errors import PanelError
 from kerberos.probe import HttpResult
 
-FINALIZE_AFTER = timedelta(hours=24)
 CHECK_ATTEMPTS = 6
 CHECK_PAUSE = 5
 AGENT_STEPS = ("self_steal.site", "node.letsencrypt_mount")
@@ -536,7 +535,7 @@ class SelfSteal:
 
     # -- the whole -------------------------------------------------------------
     def steps(self) -> Change:
-        """Every step up to the check; the change that finalization later works on."""
+        """Every step up to the check; the change of the profile (or of the Reality)."""
         self.site()
         self.mount()
         own = self.item.params.get("ownProfile") is not None
@@ -548,21 +547,9 @@ class SelfSteal:
         self.hosts(patched, tags)
         return profile_change
 
-    def pending(self, change: Change) -> Optional[dict]:
-        due = self.env.clock.now() + FINALIZE_AFTER
-        return {
-            "changeId": change["changeId"],
-            "action": "finalize",
-            "due": due.strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "profileUuid": change["details"]["profileUuid"],
-            "domain": self.domain,
-            "nodeUuid": self.node.uuid,
-            "nodeName": self.node.name,
-        }
-
     def run(self) -> bool:
         try:
-            change = self.steps()
+            self.steps()
             self.engine.event("apply", self.item, "ok")
             self.check()
         except StepFailed as exc:
@@ -574,9 +561,6 @@ class SelfSteal:
             self.fail("internal_error")
             return False
         self.engine.event("check", self.item, "ok")
-        pending = self.pending(change)
-        if pending is not None:  # K44: a reserve's new inbound has no old names to drop
-            self.engine.run["pending"].append(pending)
         self.engine.save()
         return True
 

@@ -36,6 +36,7 @@ PANEL_ITEMS = {
     "xui.reserve",
     "xui.reality_port",
     "xui.sub_names",
+    "reality.own_names",
 }
 PING_TYPE = "proxy-head"
 
@@ -181,6 +182,7 @@ class PanelFixes:
             "xui.reserve": self.xui_reserve,
             "xui.reality_port": self.reality_port,
             "xui.sub_names": self.xui_names,
+            "reality.own_names": self.own_names,
         }[item.fix_id]
         self.engine.event("backup", item, "running")
         self.current = None
@@ -205,6 +207,12 @@ class PanelFixes:
             return False
         self.engine.event("check", item, "ok")
         self.engine.finish(change, "applied")
+        if item.fix_id == "reality.own_names":
+            from kerberos.fixes.own_names import close_pending
+
+            # K50: a finalization of a run before v63 has nothing left to remove here.
+            close_pending(self.engine.store, change["params"]["node"], change["changeId"],
+                          change["finishedAt"] or iso(self.env.clock))  # fmt: skip
         return True
 
     def settle(self, change: Change, code: str) -> bool:
@@ -376,6 +384,42 @@ class PanelFixes:
             return data.nodes[0].ipv4
         snapshot = self.session.snapshot
         return snapshot.nodes[0].address if snapshot is not None and snapshot.nodes else None
+
+    def own_names(self, item: Any) -> Change:
+        """K50: the foreign names next to the own domain leave Reality (§10.5)."""
+        from kerberos.fixes import own_names
+        from kerberos.fixes.xui_port import is_reality
+        from kerberos.state import reserve_address
+
+        ref = item.params.get("node") or ""
+        foreign = list(item.params.get("foreign") or [])
+        params: dict = {"node": ref, "foreign": foreign}
+        run_id = self.engine.run["runId"]
+        if self.session.snapshot.kind == "3x-ui":
+            if reserve_address(ref):
+                ids = [item.params["inbound"]] if item.params.get("inbound") is not None else []
+            else:
+                ids = [i["id"] for i in self.client.inbounds()
+                       if i["enable"] and is_reality(i) and set(foreign) & set(
+                           (i["streamSettings"].get("realitySettings") or {}).get("serverNames")
+                           or [])]  # fmt: skip
+            change = self.change("reality.own_names", item.target, {**params, "inbounds": ids})
+            self.current = change
+            if not ids:
+                raise Refused("changed_in_panel")
+            own_names.write_inbounds(self.client, self.engine.store, run_id, change,
+                                     self.engine.save)  # fmt: skip
+            return change
+        node = self.session.snapshot.node(ref)
+        profile = self.session.snapshot.node_profile(node) if node is not None else None
+        change = self.change("reality.own_names", item.target,
+                             {**params, "profile": profile.uuid if profile else None})  # fmt: skip
+        self.current = change
+        if profile is None:
+            raise Refused("changed_in_panel")
+        own_names.write_profile(self.client, self.engine.store, run_id, change,
+                                self.engine.save)  # fmt: skip
+        return change
 
     def reality_port(self, item: Any) -> Change:
         """K46: Reality of this server or of a reserve to 443 (§7.6 «Reality на 443»)."""
@@ -721,6 +765,10 @@ class PanelFixes:
                 from kerberos.fixes import xui_names
 
                 return xui_names.matches(self.client, change)
+            if item.fix_id == "reality.own_names":
+                from kerberos.fixes import own_names
+
+                return own_names.matches(self.client, change)
             if item.fix_id == "xui.reality_port":
                 from kerberos.fixes import xui_port
 

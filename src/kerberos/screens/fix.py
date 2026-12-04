@@ -121,6 +121,8 @@ def warning_of(item: PlanItem, kind: str = "remnawave") -> Optional[str]:
         return t("fix.xui_links.warning", domain=item.params.get("domain") or "…")
     if item.fix_id == "xui.sub_names":  # K47
         return t("fix.xui_names.warning")
+    if item.fix_id == "reality.own_names":  # K50
+        return t("fix.own_names.warning", names=", ".join(item.params.get("foreign") or []))
     if item.fix_id == "xui.reality_port":  # K46
         key = "fix.xui_port.warning.reserve" if item.params.get("made") else "fix.xui_port.warning"
         return t(key, address=item.params.get("address") or "")
@@ -1177,9 +1179,6 @@ def ensure_plan(app: App, session: Session) -> list[PlanItem]:
             panel_ips, session.data["rng"],
         )  # fmt: skip
         prefill_domains(app, session, session.data["plan"])
-        # Old names leave by the timer unless the person turns it off (K25); 3x-ui
-        # gives KERBEROS no token for a timer (§7.6).
-        session.data.setdefault("auto_finalize", session.snapshot.kind != "3x-ui")
     return session.data["plan"]
 
 
@@ -1217,12 +1216,6 @@ def step_plan(app: App, session: Session) -> Any:
             # One row at a time: records of several waiting domains would push the
             # blocks off a low screen; the rows say which of them wait.
             tail.append(plan_details(app, session, items[row.indexes[0]]))
-        if any(i.fix_id == "self_steal" and i.selected for i in items):
-            auto = session.data.get("auto_finalize", False)
-            key = "plan.finalize.auto" if auto else "plan.finalize.manual"
-            if xui:
-                key = "plan.finalize.xui"  # no timer: 3x-ui gives KERBEROS no token for it
-            tail.append(Text(t(key), style="muted"))
         if state["error"]:
             tail.append(Notice("warning", state["error"]))
         return Stack(listing, *tail, flex=0)
@@ -1317,9 +1310,6 @@ def step_plan(app: App, session: Session) -> Any:
         spare = input_item(row, "xui.reserve")
         if hotkey(key) == "r" and spare is not None:
             choose_xui_reserve(app, session, spare)
-            return None
-        if hotkey(key) == "f" and not xui:
-            session.data["auto_finalize"] = not session.data.get("auto_finalize", False)
             return None
         if hotkey(key) == "a":
             mark_all()
@@ -1572,10 +1562,6 @@ def step_apply(app: App, session: Session) -> Any:
     from kerberos.screens.panel import settle_token
 
     settle_token(app, session.panel)
-    if session.data.get("auto_finalize") and session.data["run"]["pending"]:
-        from kerberos.fixes.finalize import schedule
-
-        schedule(app, session.data["run"], launcher())
     return NEXT
 
 
@@ -1879,18 +1865,10 @@ def done_blocks(app: App, session: Session, run: dict, findings: list) -> list[B
 
 
 def next_lines(app: App, run: dict, path: str) -> list[RenderableType]:
-    """Finalization, rollback and the report: a command on a line of its own, so the
-    label never pushes it to a break (it folds only when longer than the screen)."""
+    """Rollback and the report: a command on a line of its own, so the label never pushes
+    it to a break (it folds only when longer than the screen). A run of v63 leaves nothing
+    to finalize (K50)."""
     lines: list[RenderableType] = []
-    if run.get("pending"):
-        # «Automatically» only when the timer is really set (§10.4 step 6).
-        if run.get("finalizeTimer"):
-            lines.append(Text(t("s9.finalize.auto"), style="accent"))
-        else:
-            lines += [
-                Text(t("s9.finalize"), style="bold"),
-                Text(f"sudo {launcher()} finalize {run['runId']}", overflow="fold"),
-            ]
     if run["changes"]:
         lines += [
             Text(t("done.rollback"), style="bold"),

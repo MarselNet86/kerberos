@@ -147,12 +147,12 @@ def build_profile(
     node_name: str,
     domain: str,
     rng: random.Random,
-    finalized: bool = False,
     *,
     taken: frozenset = frozenset(),
     fresh: bool = False,
 ) -> dict:
-    """Profile of the node on its own domain; old server names stay until finalization.
+    """Profile of the node on its own domain, the only name of its Reality (K50): an old
+    name, a foreign site's, would keep a foreign SNI going to the IP of a hoster.
 
     `taken`: inbound tags of the other profiles of the panel, which a new tag must not
     repeat. `fresh`: the node's own profile (K24): every tag is new, the Reality key,
@@ -162,7 +162,6 @@ def build_profile(
     reality = next((i for i in inbounds if is_reality(i)), None)
     hysteria = next((i for i in inbounds if is_hysteria(i)), None)
     settings = reality_settings(reality)
-    names = [n for n in settings.get("serverNames") or [] if isinstance(n, str) and n != domain]
     short_ids = [s for s in settings.get("shortIds") or [] if isinstance(s, str) and s]
     node = latin_upper(node_name)
     reality_tag = None if fresh else (reality or {}).get("tag")
@@ -176,7 +175,7 @@ def build_profile(
         # An existing Reality keeps exactly its shortIds; a new one gets a random one.
         "__REALITY_SHORT_ID__": short_ids if reality else [new_short_id(rng)],
         "__DOMAIN__": domain,
-        "__SERVER_NAMES__": [domain] if finalized else [domain, *names],
+        "__SERVER_NAMES__": [domain],
     }
     profile = substitute(templates.load(templates.PROFILE), values)
     left = remaining(profile)
@@ -215,7 +214,7 @@ def template_tags(profile: dict) -> dict:
 
 
 def finalize_profile(current: dict, domain: str) -> dict:
-    """§10.4 step 6: only the own domain stays in serverNames."""
+    """§10.4 step 6 of a run before v63: only the own domain stays in serverNames."""
     profile = copy.deepcopy(current)
     for inbound in profile.get("inbounds") or []:
         if isinstance(inbound, dict) and is_reality(inbound):

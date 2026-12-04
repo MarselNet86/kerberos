@@ -176,16 +176,30 @@ def xui_reserve_hostkey(data: CheckInput) -> list[Finding]:
 def xui_reserve_sni(data: CheckInput) -> list[Finding]:
     """K44: the Reality of a reserve server of 3x-ui hides behind a foreign site, as the main
     did before «Свой домен»: the IP of a hoster with the SNI of a big site gives it away.
-    KERBEROS moves it to the reserve's own domain where it has a way in (nodes.json)."""
+    KERBEROS moves it to the reserve's own domain where it has a way in (nodes.json). K50:
+    a foreign name next to its own domain leaves through this panel, no way in needed."""
     reserve = (data.snapshot.panel_info or {}).get("reserve") or {}
     reached = {s["uuid"] for s in data.server_keys}
+    fleet = fleet_ips(data)
     result = []
     for site in reserve.get("sites") or []:
         uuid = f"reserve:{site['address']}"
         evidence = {"inbound": site["tag"], "id": site["id"], "port": site["port"],
                     "target": site["target"], "names": site["names"]}  # fmt: skip
-        result.append(finding("xui.reserve_sni", f"node:{uuid}", site["own"], evidence,
-                              fix_id="self_steal" if uuid in reached else None))  # fmt: skip
+        if not site["own"]:
+            result.append(finding("xui.reserve_sni", f"node:{uuid}", False, evidence,
+                                  fix_id="self_steal" if uuid in reached else None))  # fmt: skip
+            continue
+        address = str(site["address"])
+        ips = fleet | ({address} if is_ip(address) else set(data.dns.get(address.lower(), [])))
+        own = [n for n in site["names"] if set(data.dns.get(n.lower(), [])) & ips]
+        # Only next to a name of its own: the names never all leave, Reality needs one.
+        foreign = [n for n in site["names"] if own and foreign_name(data, n, ips)]
+        if foreign:
+            evidence["foreign"] = foreign
+        fix = "reality.own_names" if foreign else ("self_steal" if uuid in reached else None)
+        result.append(finding("xui.reserve_sni", f"node:{uuid}", not foreign, evidence,
+                              fix_id=fix))  # fmt: skip
     return result
 
 
@@ -244,17 +258,50 @@ def ip_check(data: CheckInput) -> list[Finding]:
 # == Topic 2. Own SNI instead of a foreign one =================================
 @check("reality.foreign_sni", "sni", "high", "self_steal", "fix")
 def foreign_sni(data: CheckInput) -> list[Finding]:
+    """Reality behind a foreign site, or (K50) a foreign name next to the own domain: an
+    old name left there sends a foreign SNI to the IP of a hoster, and 3x-ui hands a random
+    name of serverNames to new links. Only the foreign names leave then (`reality.own_names`);
+    a profile shared with other nodes is the person's to sort out."""
+    fleet = fleet_ips(data)
     result = []
     for item in data.nodes:
+        profile = data.snapshot.node_profile(item.node)
+        shared = profile is not None and len(set(profile.node_uuids) - {item.node.uuid}) > 0
         for inbound in reality_inbounds(data.snapshot, item.node):
             settings = reality_settings(inbound)
             dest = str(settings.get("dest") or settings.get("target") or "")
             names = [n for n in settings.get("serverNames") or [] if isinstance(n, str)]
             own = [n for n in names if data.resolves_to(n, data.node_ips(item))]
-            ok = bool(LOCAL_DEST.match(dest)) and bool(own)
             evidence = {"inbound": inbound.get("tag"), "dest": dest, "serverNames": names}
-            result.append(finding("reality.foreign_sni", node_target(item.node), ok, evidence))
+            if not (LOCAL_DEST.match(dest) and own):
+                result.append(finding("reality.foreign_sni", node_target(item.node), False,
+                                      evidence))  # fmt: skip
+                continue
+            foreign = [n for n in names if n not in own and foreign_name(data, n, fleet)]
+            if foreign:
+                evidence["foreign"] = foreign
+            fix = None if shared and data.snapshot.kind != "3x-ui" else "reality.own_names"
+            result.append(finding("reality.foreign_sni", node_target(item.node), not foreign,
+                                  evidence, fix_id=fix if foreign else "default"))  # fmt: skip
     return result
+
+
+def fleet_ips(data: CheckInput) -> set:
+    """Every address of the nodes of the panel: a name of another node is no foreign one."""
+    ips: set = set()
+    for item in data.nodes:
+        ips |= set(data.node_ips(item))
+    for node in data.snapshot.nodes:
+        address = str(node.address or "")
+        ips |= {address} if is_ip(address) else set(data.dns.get(address.lower(), []))
+    return ips
+
+
+def foreign_name(data: CheckInput, name: str, ips: set) -> bool:
+    """A name that resolves, but to none of these addresses. A name without an answer is
+    not judged: a failed lookup must not take a name of the person away."""
+    found = data.dns.get(name.lower().rstrip("."), [name] if is_ip(name) else [])
+    return bool(found) and not set(found) & ips
 
 
 @check("probe.no_sni", "sni", "medium", "self_steal", "fix")

@@ -6,9 +6,8 @@ server (the agent's `self_steal.site`); its Reality inbound is changed through t
 which pushes it to the node, as `xui.reality` changes the main's. A node of 3x-ui refuses a
 pushed REALITY target on loopback or a private address (v3.12, inbound_push_guard.go), so
 the site listens on the reserve's own public IPv4 there, closed to everyone else by nft
-(K45). An inbound KERBEROS made in this very run has no clients with old links: only the
-domain is left in its names, and there is nothing to finalize. Otherwise the old names stay
-for a day, until `kerberos finalize`.
+(K45). Only the domain is left in its names (K50): no old name, no foreign SNI, nothing
+to finalize.
 """
 
 from __future__ import annotations
@@ -17,7 +16,7 @@ import random
 from types import SimpleNamespace
 from typing import Any, Optional
 
-from kerberos.fixes.self_steal import FINALIZE_AFTER, StepFailed
+from kerberos.fixes.self_steal import StepFailed
 from kerberos.fixes.xui_self_steal import SelfStealXui, is_reality
 
 
@@ -96,7 +95,7 @@ class ReserveSteal(SelfStealXui):
             self.engine.finish(change, "failed", "no_reality")
             raise StepFailed("no_reality")
         self.port = int(item["port"])
-        self.point(change, [item], keep_old=not self.fresh, target=target)
+        self.point(change, [item], target=target)
         return change
 
     def site(self) -> None:
@@ -122,18 +121,3 @@ class ReserveSteal(SelfStealXui):
         except Exception:  # noqa: BLE001 - the findings below then use what was read before
             pass
         self.judge(data)
-
-    def pending(self, change: Any) -> Optional[dict]:
-        if self.fresh:
-            return None
-        due = self.env.clock.now() + FINALIZE_AFTER
-        return {
-            "changeId": change["changeId"],
-            "action": "finalize",
-            "due": due.strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "panel": "3x-ui",
-            "inbounds": change["details"]["inbounds"],
-            "domain": self.domain,
-            "nodeUuid": self.node.uuid,
-            "nodeName": self.address,
-        }
