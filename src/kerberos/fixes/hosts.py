@@ -2,14 +2,13 @@
 
 A copy keeps every field of the source except: `sni` (the own domain),
 `overrideSniFromAddress` and `keepSniBlank` (false: either would hide the
-domain from clients), `fingerprint` (the source's, or firefox if empty), and,
+domain from clients), `fingerprint` (the source's, firefox if empty or Chrome's), and,
 when given, the subscription template, tags and visibility.
 """
 
 from __future__ import annotations
 
 import copy
-import hashlib
 from typing import Any, Optional
 
 from kerberos.panel.model import Host
@@ -17,7 +16,7 @@ from kerberos.panel.model import Host
 # Fields of the answer that a new host does not take.
 NOT_COPIED = {"uuid", "viewPosition"}
 KEEP = object()
-FINGERPRINTS = ("chrome", "firefox")
+FIREFOX = "firefox"
 REMARK_LIMIT = 40  # 2.8 takes remarks up to 40 UTF-16 code units, 3.x up to 100 (§7.4)
 CHANGED = {
     "sni",
@@ -55,7 +54,7 @@ def copy_fields(
     fields["sni"] = domain
     fields["overrideSniFromAddress"] = False
     fields["keepSniBlank"] = False
-    fields["fingerprint"] = source.fingerprint or fingerprint_of(source.uuid)
+    fields["fingerprint"] = FIREFOX if wants_firefox(source.fingerprint) else source.fingerprint
     fields["isDisabled"] = False
     if template_uuid is not KEEP:
         fields["xrayJsonTemplateUuid"] = template_uuid
@@ -64,11 +63,13 @@ def copy_fields(
     return fields
 
 
-def fingerprint_of(key: str) -> str:
-    """The uTLS fingerprint a host gets when it has none (§10.5, K26): chrome or firefox,
-    the same for a host every time, so the hosts of KERBEROS do not all show one. Safari
-    and Edge are left out: a phone on Android with Safari's fingerprint stands out itself."""
-    return FINGERPRINTS[hashlib.sha256(key.encode("utf-8")).digest()[0] % len(FINGERPRINTS)]
+def wants_firefox(fingerprint: Optional[str]) -> bool:
+    """K52 (owner, 04.12): the uTLS fingerprint KERBEROS gives clients is firefox, and a
+    host or inbound with none or with Chrome's gets it. Chrome's is the template proxy
+    configs use most, so it is the one picked out first; uTLS names it `chrome` or after a
+    version (`hellochrome_131`). Any other choice of the person's stays as it is."""
+    value = str(fingerprint or "").strip().lower()
+    return not value or value.startswith(("chrome", "hellochrome"))
 
 
 def _units(text: str) -> int:
@@ -107,7 +108,7 @@ def fresh_host(remark: str, address: str, port: int, domain: str, profile_uuid: 
         "address": address,
         "port": port,
         "sni": domain,
-        "fingerprint": fingerprint_of(f"{profile_uuid}:{inbound_uuid}:{remark}"),
+        "fingerprint": FIREFOX,
         "isDisabled": False,
         "isHidden": False,
         "overrideSniFromAddress": False,

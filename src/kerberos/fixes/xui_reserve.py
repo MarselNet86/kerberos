@@ -41,6 +41,7 @@ from collections.abc import Sequence
 from typing import Any, Callable, Optional
 
 from kerberos.copy import t
+from kerberos.fixes.hosts import FIREFOX, wants_firefox
 from kerberos.fixes.panel_changes import diff_text, load_snapshot
 from kerberos.fixes.xui_names import reserve_name
 from kerberos.fixes.xui_routing import merged_rules, parse_json_rules, wanted_dns
@@ -162,12 +163,15 @@ def reserve_sites(main: list[dict], node_inbounds: list[dict], nodes: list[dict]
         same = [i for i in node_inbounds if (i.get("raw") or {}).get("nodeId") == node_id]
         reality = stream.get("realitySettings") or {}
         target = str(reality.get("target") or reality.get("dest") or "")
+        client = reality.get("settings") if isinstance(reality.get("settings"), dict) else {}
         found.append({"id": item["id"], "tag": item["tag"], "port": item["port"],
                       "address": node["address"], "target": target,
                       "names": [n for n in reality.get("serverNames") or [] if n],
                       "own": own_stub(target, node["address"]),
                       "made": reserve_name(item.get("remark") or ""),
-                      "busy443": holds_443(same, but=item["id"])})  # fmt: skip
+                      "busy443": holds_443(same, but=item["id"]),
+                      # K52: the uTLS fingerprint of its links, for xui.fingerprint
+                      "fingerprint": str(client.get("fingerprint") or "")})  # fmt: skip
     return found
 
 
@@ -407,6 +411,8 @@ def new_inbound(main: dict, node_id: int, port: int, keys: dict, domain: str, ta
         if isinstance(inner, dict):
             inner["publicKey"] = keys["publicKey"]
             inner["serverName"] = ""
+            if wants_firefox(inner.get("fingerprint")):
+                inner["fingerprint"] = FIREFOX  # K52: not the main's Chrome
     return {"remark": RESERVE_REMARK, "enable": True, "listen": "", "port": port,
             "protocol": main.get("protocol"), "expiryTime": 0, "total": 0,
             "settings": settings, "streamSettings": stream,

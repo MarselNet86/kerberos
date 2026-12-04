@@ -19,7 +19,7 @@ import random
 from typing import Any, Callable, Optional
 
 from kerberos.fixes import xhttp
-from kerberos.fixes.hosts import fingerprint_of
+from kerberos.fixes.hosts import FIREFOX
 from kerberos.fixes.panel_changes import diff_text, load_snapshot, save_snapshot
 from kerberos.panel.xui_model import (
     PADDING_FIELDS,
@@ -33,15 +33,15 @@ PADDING = "xui.padding"
 FIXES = (FINGERPRINT, PADDING)
 
 
-def fingerprint_for(address: str, tag: str) -> str:
-    """chrome or firefox, the same for an inbound every time. The tag alone would not do:
-    3x-ui makes it of the port (`inbound-443`), so every server would get one fingerprint."""
-    return fingerprint_of(f"{address}/{tag}")
-
-
 def padding_fields(rng: random.Random) -> dict:
     """The six padding fields of §10.6, random per inbound (K26)."""
     return xhttp.padding_fields(rng)
+
+
+def listed(client: Any) -> list[dict]:
+    """The inbounds of this server and those of the panel's other nodes: the reserve of the
+    balancer takes its fingerprint through this panel too (K52), and the panel passes it on."""
+    return client.inbounds() + client.node_inbounds()
 
 
 def needs(fix_id: str, item: dict) -> bool:
@@ -123,13 +123,13 @@ def restored(fix_id: str, stream: dict, before: dict) -> dict:
 
 # -- the change ---------------------------------------------------------------------------
 def write(client: Any, change: dict, store: Any, run_id: str, save: Callable[[], None], *,
-          address: str, rng: random.Random) -> None:  # fmt: skip
+          rng: random.Random) -> None:  # fmt: skip
     """The inbounds of the plan that still need it, read fresh. The streams as they were and
     the values go to their snapshots before the first write: a write cut short is undone
     from there."""
     fix_id = change["fixId"]
     wanted = set(change["params"].get("inbounds") or [])
-    targets = [i for i in client.inbounds() if i["tag"] in wanted and needs(fix_id, i)]
+    targets = [i for i in listed(client) if i["tag"] in wanted and needs(fix_id, i)]
     change["details"] = {"inbounds": {str(i["id"]): i["tag"] for i in targets}}
     if not targets:
         save()  # done meanwhile, by someone else: nothing to write
@@ -138,7 +138,7 @@ def write(client: Any, change: dict, store: Any, run_id: str, save: Callable[[],
     before = {str(i["id"]): i["streamSettings"] for i in targets}
     change["before"] = save_snapshot(store, run_id, name, before)
     if fix_id == FINGERPRINT:
-        values = {str(i["id"]): fingerprint_for(address, i["tag"]) for i in targets}
+        values = {str(i["id"]): FIREFOX for i in targets}  # K52: firefox on every inbound
         change["details"]["written"] = values
     else:
         values = {str(i["id"]): padding_fields(rng) for i in targets}
@@ -162,7 +162,7 @@ def matches(client: Any, change: dict) -> bool:
     values = written(change) or {}
     if (change["details"].get("inbounds") or {}) and not values:
         return False
-    current = {str(i["id"]): i for i in client.inbounds()}
+    current = {str(i["id"]): i for i in listed(client)}
     for ident, value in values.items():
         item = current.get(ident)
         if item is None or part(change["fixId"], item["streamSettings"]) != value:
@@ -180,7 +180,7 @@ def undo(client: Any, change: dict,
     before, values = load_snapshot(change.get("before")), written(change)
     if not isinstance(before, dict) or values is None:
         return "no_snapshot"
-    current = {str(i["id"]): i for i in client.inbounds()}
+    current = {str(i["id"]): i for i in listed(client)}
     todo, mine, now = {}, {}, {}
     for ident, old_stream in before.items():
         item = current.get(ident)

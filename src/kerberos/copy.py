@@ -917,16 +917,29 @@ TEXT: dict[str, str] = {
     "check.xhttp.extra_outer.threat": "Кажется, что настройки работают, а клиент ходит без них",
     "check.xhttp.extra_outer.how": "перенесите параметры sc* внутрь extra",
     "check.host.fingerprint.title": "Хост {host} не маскирует клиента под браузер",
+    # K52: Chrome's fingerprint becomes firefox (owner, 04.12)
+    "check.host.fingerprint.title.chrome": "Хост {host}: отпечаток chrome",
+    "check.host.fingerprint.threat.chrome": (
+        "Шаблон chrome чаще других стоит в конфигах прокси, и такие соединения выделяют "
+        "первыми; firefox встречается реже"
+    ),
+    "check.host.fingerprint.short.chrome": "отпечаток chrome",
     "check.host.fingerprint.threat": (
         "Соединение клиента не похоже на браузер, и его проще отличить от обычного трафика"
     ),
     # K34: the fingerprint and the XHTTP padding of 3x-ui inbounds
     "check.xui.fingerprint.title": "Ссылки клиентов не маскируют клиента под браузер: {inbounds}",
+    "check.xui.fingerprint.title.chrome": "Отпечаток chrome в ссылках клиентов: {inbounds}",
+    "check.xui.fingerprint.threat.chrome": (
+        "Шаблон chrome чаще других стоит в конфигах прокси, и такие соединения выделяют "
+        "первыми; firefox встречается реже"
+    ),
+    "check.xui.fingerprint.short.chrome": "отпечаток chrome",
     "check.xui.fingerprint.threat": (
         "Соединение клиента не похоже на браузер, и его проще отличить от обычного трафика"
     ),
     "check.xui.fingerprint.how": (
-        "KERBEROS ставит инбаунду отпечаток chrome или firefox; клиенты получат его со "
+        "KERBEROS ставит инбаунду отпечаток firefox; клиенты получат его со "
         "следующим обновлением подписки"
     ),
     "check.xui.fingerprint.short": "клиент не похож на браузер",

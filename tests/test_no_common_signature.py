@@ -1,9 +1,10 @@
 """K26: no common signature (tech.md v32, §10.2, §10.5, §10.6, §10.9).
 
 What KERBEROS writes the same on every server of every person who runs it becomes its
-own per inbound, per host or per panel: the range of the XHTTP padding, the uTLS
-fingerprint of a host and the probe of the reserve. And `host.ru_hoster` finds a node
-whose network is registered in Russia.
+own per inbound, per host or per panel: the range of the XHTTP padding and the probe of the
+reserve. And `host.ru_hoster` finds a node whose network is registered in Russia. The uTLS
+fingerprint of a host was chrome or firefox by its hash until K52 made it firefox for all
+(owner, 04.12): tests/test_k52_firefox.py.
 """
 
 import copy
@@ -21,7 +22,6 @@ from kerberos.checks.rules import probe_interval
 from kerberos.copy import t
 from kerberos.demo.fleet import build_nodes, build_panel
 from kerberos.fixes import subscription, xhttp
-from kerberos.fixes.hosts import FINGERPRINTS, fingerprint_of
 from kerberos.flow import EXIT_OK
 from kerberos.whois import AsInfo
 
@@ -63,26 +63,6 @@ def test_two_inbounds_get_ranges_of_their_own():
     assert written["XHTTP-A"]["xPaddingBytes"] != written["XHTTP-B"]["xPaddingBytes"]
     seen_ranges = {xhttp.padding_fields(random.SystemRandom())["xPaddingBytes"] for _ in range(40)}
     assert len(seen_ranges) > 30, "not one range for everybody"
-
-
-# -- uTLS fingerprint ---------------------------------------------------------------------
-@given(st.text(min_size=1, max_size=40))
-def test_a_host_gets_the_same_fingerprint_every_time(key):
-    assert fingerprint_of(key) == fingerprint_of(key) and fingerprint_of(key) in FINGERPRINTS
-
-
-def test_both_fingerprints_occur():
-    chosen = {fingerprint_of(str(uuidlib.UUID(int=n))) for n in range(64)}
-    assert chosen == {"chrome", "firefox"}, "not firefox for every host of KERBEROS"
-
-
-def test_the_fingerprint_fix_writes_the_choice_of_the_host():
-    from helpers import on
-
-    app, _term, code, panel, _nodes = run_fix(on("host", "host.fingerprint", "space") + APPLY)
-    assert code == EXIT_OK
-    host = next(h for h in panel.hosts if h["remark"] == "NL Reality")
-    assert host["fingerprint"] == fingerprint_of(host["uuid"])
 
 
 # -- the probe of the reserve -------------------------------------------------------------

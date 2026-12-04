@@ -13,7 +13,7 @@ import uuid as uuidlib
 from typing import Any, Optional
 
 from kerberos.fixes import subscription, xhttp
-from kerberos.fixes.hosts import fingerprint_of
+from kerberos.fixes.hosts import FIREFOX, wants_firefox
 from kerberos.fixes.journal import iso
 from kerberos.fixes.model import ROLLBACK_FAILED, Change, is_applied
 from kerberos.fixes.panel_changes import diff_text, digest, load_snapshot, save_snapshot, undo
@@ -281,7 +281,7 @@ class PanelFixes:
         change = self.change("host.fingerprint", item.target, params)
         hosts = {h.uuid: h for h in self.guarded(change, self.client.hosts)}
         change["details"] = {"previous": hosts[host_uuid].fingerprint if host_uuid in hosts else ""}
-        wanted = {"fingerprint": fingerprint_of(host_uuid)}
+        wanted = {"fingerprint": FIREFOX}
         change["details"]["written"] = wanted["fingerprint"]
         self.guarded(change, lambda: self.client.patch_host(host_uuid, wanted))
         return change
@@ -305,11 +305,9 @@ class PanelFixes:
 
         change = self.change(item.fix_id, item.target,
                              {"inbounds": list(item.params.get("inbounds") or [])})  # fmt: skip
-        node = self.session.snapshot.nodes[0] if self.session.snapshot.nodes else None
         rng = random.Random(item.fix_id) if self.env.demo else random.SystemRandom()
         xui_inbounds.write(self.client, change, self.engine.store, self.engine.run["runId"],
-                           self.engine.save, address=node.address if node else "",
-                           rng=rng)  # fmt: skip
+                           self.engine.save, rng=rng)  # fmt: skip
         return change
 
     def xui_subscription(self, item: Any) -> Change:
@@ -805,7 +803,7 @@ class PanelFixes:
             hosts = {h.uuid: h for h in self.client.hosts()}
             if item.fix_id == "host.fingerprint":
                 host = hosts.get(item.params["host"])
-                return bool(host and host.fingerprint)
+                return bool(host) and not wants_firefox(host.fingerprint)
             if item.fix_id == "sub.template":
                 wanted = set(self.templates().values())
                 return all(hosts[u].template_uuid in wanted for u in change["details"]["hosts"]

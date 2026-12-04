@@ -14,6 +14,7 @@ import json
 import re
 from typing import Any, Optional
 
+from kerberos.fixes.hosts import wants_firefox
 from kerberos.fixes.xhttp import PADDING_KEYS
 from kerberos.panel.errors import PanelError
 from kerberos.panel.model import Host, Inbound, Node, PanelSnapshot, Profile
@@ -254,13 +255,21 @@ def shows_fingerprint(protocol: str, listen: str, stream: dict) -> bool:
     return security_block(stream) is not None
 
 
+def link_fingerprint(stream: dict) -> str:
+    """The uTLS fingerprint the link of this inbound carries: that of its Reality or TLS
+    block, the one `security` names; "" when there is none."""
+    block = security_block(stream)
+    return client_fingerprint({block: stream[block]}) if block else ""
+
+
 def needs_fingerprint(protocol: str, listen: str, stream: dict) -> bool:
-    """xui.fingerprint: the link of this inbound carries no uTLS fingerprint of a browser."""
+    """xui.fingerprint: the link of this inbound carries no uTLS fingerprint of a browser,
+    or Chrome's (K52)."""
     if not shows_fingerprint(protocol, listen, stream):
         return False
-    block = str(security_block(stream))
-    if client_fingerprint({block: stream[block]}):
-        return False
+    if not wants_firefox(link_fingerprint(stream)):
+        return False  # a browser's fingerprint other than Chrome's (K52)
+    block = security_block(stream)
     proxies = stream.get("externalProxy")
     if (
         block == "tlsSettings"

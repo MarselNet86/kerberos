@@ -56,7 +56,7 @@ def reality_stream() -> dict:
             "shortIds": ["", "a1b2c3d4"],
             "settings": {
                 "publicKey": "DEMO_PUBLIC_XUI",
-                "fingerprint": "chrome",
+                "fingerprint": "firefox",
                 "serverName": "",
                 "spiderX": "/",
             },  # fmt: skip
