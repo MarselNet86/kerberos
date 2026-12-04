@@ -405,9 +405,9 @@ def test_the_json_subscription_on_without_rules_is_fixed_by_kerberos():
     [item] = json_found(json_view())
     assert item["ok"] is False and item["fixId"] == "xui.sub_json" and item["risk"] == "medium"
     assert json_found(json_view(subJsonEnable=False)) == [], "off: nobody gets it"
-    ours = json.dumps(xui_routing.json_rules())
-    [done] = json_found(json_view(subJsonRules=ours))
-    assert done["ok"]
+    for rules in (xui_routing.full_json_rules(), xui_routing.old_json_rules()):
+        [done] = json_found(json_view(subJsonRules=json.dumps(rules)))
+        assert done["ok"], "Russia directly: K49 judges the rest (xui.sub_json_full)"
 
 
 def test_a_json_routing_profile_is_the_persons():
@@ -433,7 +433,7 @@ def test_kerberos_rules_go_after_the_persons_once():
         mine)))  # fmt: skip
     assert refusal is None
     rules = json.loads(changes["subJsonRules"])
-    assert rules == mine + xui_routing.json_rules(), "their block of vk.com still wins"
+    assert rules == mine + xui_routing.full_json_rules(), "their block of vk.com still wins"
     again, _ = xui_subscription.wanted("xui.sub_json", json_view(**changes))
     assert json.loads(again["subJsonRules"]) == rules
 
@@ -451,23 +451,31 @@ def test_one_button_puts_the_rules_into_the_json_subscription_and_rollback_takes
     app.env.host.databases[XUI_DB]["subJsonEnable"] = "true"
     panel.start_sub()
     assert app.run("fix") == EXIT_OK
-    ours = xui_routing.json_rules()
-    assert panel.sub_json_rules()[: len(ours)] == ours
-    assert panel.sub_json_rules()[-1]["outboundTag"] == "proxy", "the panel's own rule last"
+    # K49: the 16 full rules, with the server's own domains, then the panel's own rule
+    served = panel.sub_json_rules()
+    assert len(served) == 17 and all(xui_routing.is_full_rule(r) for r in served[:16])
+    assert served[-1]["outboundTag"] == "proxy", "the panel's own rule last"
+    assert xui_routing.is_kerberos_dns(json.loads(app.env.host.databases[XUI_DB]["subJsonDns"]))
     [change] = changes_of(app, "xui.sub_json")
-    assert change["state"] == "applied" and change["details"]["old"] == {"subJsonRules": ""}
+    assert change["state"] == "applied"
+    assert change["details"]["old"] == {"subJsonRules": "", "subJsonDns": ""}
     app.env.terminal.feed(*ROLLBACK)
     assert app.run("rollback") == EXIT_OK
     assert app.env.host.databases[XUI_DB]["subJsonRules"] == ""
+    assert app.env.host.databases[XUI_DB].get("subJsonDns", "") == "", "the DNS back too"
     assert panel.sub_json_rules() == [{"type": "field", "network": "tcp,udp",
                                        "outboundTag": "proxy"}]  # fmt: skip
 
 
 def test_the_json_rules_say_what_the_happ_profile_says():
-    rules = xui_routing.json_rules()
+    rules = xui_routing.full_json_rules(["vpn.example.com"])
     assert xui_routing.json_rules_ru_direct(json.dumps(rules))
-    assert rules[0] == {"type": "field", "outboundTag": "block",
-                        "domain": ["domain:max.ru", "domain:oneme.ru"]}  # fmt: skip
+    [block] = [r for r in rules if r["outboundTag"] == "block"]
+    profile = xui_routing.full_profile(["vpn.example.com"])
+    assert sorted(block["domain"]) == sorted(profile["BlockSites"]) == [
+        "domain:max.ru", "domain:oneme.ru"]  # fmt: skip
+    direct = {d for r in rules if r["outboundTag"] == "direct" for d in r.get("domain", [])}
+    assert direct == set(profile["DirectSites"]) and "domain:example.com" in direct
 
 
 def test_clock_is_not_needed_for_a_template_write():

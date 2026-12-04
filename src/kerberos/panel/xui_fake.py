@@ -8,7 +8,10 @@ request that breaks the contract fails the test loudly.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import copy
+import ipaddress
 import json
 import re
 import secrets
@@ -97,8 +100,35 @@ DEFAULT_TEMPLATE = {
     "stats": {},
 }  # fmt: skip
 TEST_URL = "https://www.google.com/generate_204"  # what v3.0+ puts when none is sent
-# The JSON subscription's own client template (internal/sub/default.json): its one rule.
-JSON_DEFAULT_RULES = [{"type": "field", "network": "tcp,udp", "outboundTag": "proxy"}]
+# K49: the JSON subscription's own client template (internal/sub/default.json, v3.12).
+# Every document starts from it; its outbounds come after the proxy outbound(s) of each.
+JSON_TEMPLATE = {
+    "remarks": "",
+    "dns": {"tag": "dns_out", "queryStrategy": "UseIP",
+            "servers": [{"address": "8.8.8.8", "skipFallback": False}]},
+    "inbounds": [
+        {"listen": "127.0.0.1", "port": 10808, "protocol": "socks",
+         "settings": {"auth": "noauth", "udp": True, "userLevel": 8},
+         "sniffing": {"destOverride": ["http", "tls", "quic", "fakedns"], "enabled": True},
+         "tag": "mixed"},
+        {"listen": "127.0.0.1", "port": 10809, "protocol": "http",
+         "settings": {"userLevel": 8}, "tag": "http"},
+    ],
+    "log": {"loglevel": "warning"},
+    "outbounds": [
+        {"tag": "direct", "protocol": "freedom", "settings": {"redirect": ""}},
+        {"tag": "block", "protocol": "blackhole", "settings": {"response": {"type": "http"}}},
+    ],
+    "policy": {"levels": {"8": {"connIdle": 300, "downlinkOnly": 1, "handshake": 4,
+                                "uplinkOnly": 1}},
+               "system": {"statsOutboundUplink": True, "statsOutboundDownlink": True}},
+    "routing": {"domainStrategy": "AsIs",
+                "rules": [{"type": "field", "network": "tcp,udp", "outboundTag": "proxy"}]},
+    "stats": {},
+}  # fmt: skip
+JSON_DEFAULT_RULES = JSON_TEMPLATE["routing"]["rules"]  # its one rule (copy before use)
+ROUTING_MAX = 8 << 10  # remoteRoutingHappMaxValue: the longest Routing header value
+DEEPLINKS = ("happ://routing/onadd/", "happ://routing/add/", "incy://routing/onadd/")
 # Typed fields of AllSetting: a string there fails the panel's JSON binding.
 BOOLS = {"subEnable", "subJsonEnable", "subJsonAutoDetect", "twoFactorEnable", "subEnableRouting",
          "subIncyEnableRouting", "subHappAutoDetect"}  # fmt: skip
@@ -514,7 +544,9 @@ class FakeXui:
         """The plain subscription URL as a JSON answer, as 3x-ui gives it (K37): only with
         the JSON subscription on, the auto-detection on and a User-Agent its regex matches;
         None: links. One document per inbound of the subscriber, then one per balancer that
-        has a member among them (json_service.go buildBalancerConfig)."""
+        has a member among them (json_service.go buildBalancerConfig). Every document is
+        the baked template (K49, `_baked`) with its remarks and its outbounds: the proxy
+        first, the template's `direct` and `block` after it."""
         served = self.served if self.served is not None else self._typed()
         regex = str(served.get("subJsonUserAgentRegex") or "").strip()
         if not (served.get("subJsonEnable") is True and served.get("subJsonAutoDetect") is True
@@ -523,41 +555,90 @@ class FakeXui:
         mine = [i for i in self.inbounds if i.get("enable", True)
                 and any(c.get("subId") == sub_id for c in self._clients_of(i))]  # fmt: skip
         template = str(served.get("remarkTemplate") or "")
-        docs = [{"remarks": config_name(template, i["remark"], self._email_of(i, sub_id)),
-                 "outbounds": [self._proxy(i)]} for i in mine]  # fmt: skip
+        baked = self._baked(served)
+        docs = []
+        for item in mine:
+            doc = copy.deepcopy(baked)
+            doc["remarks"] = config_name(template, item["remark"], self._email_of(item, sub_id))
+            doc["outbounds"] = [self._proxy(item), *copy.deepcopy(JSON_TEMPLATE["outbounds"])]
+            docs.append(doc)
         for row in self.balancers:
             members = [i for i in mine if i["id"] in row["inboundIds"]]
-            if not row["enabled"] or not members:
-                continue
-            outbounds, costs = [], []
-            for item in members:
-                proxy = self._proxy(item)
-                base = f"bal-{row['id']}-{item['protocol']}"
-                tag = base
-                n = 2
-                while any(o["tag"] == tag for o in outbounds):
-                    tag, n = f"{base}-{n}", n + 1
-                proxy["tag"] = tag
-                outbounds.append(proxy)
-                weight = (row.get("memberWeights") or {}).get(str(item["id"]))
-                costs.append({"regexp": True, "match": f"^{tag}$", "value": weight or 1.0})
-            strategy: dict = {"type": row["strategy"]}
-            if row["strategy"] == "leastLoad" and row.get("memberWeights"):
-                strategy["settings"] = {"costs": costs}
-            balancer = {"tag": "balancer", "selector": [f"bal-{row['id']}-"],
-                        "strategy": strategy}  # fmt: skip
-            doc: dict = {"remarks": row["remark"], "outbounds": outbounds,
-                         "routing": {"balancers": [balancer],
-                                     "rules": [{"type": "field", "network": "tcp,udp",
-                                                "balancerTag": "balancer"}]}}  # fmt: skip
-            if row["strategy"] in ("leastLoad", "leastPing"):
-                balancer["fallbackTag"] = outbounds[0]["tag"]
-                doc["burstObservatory"] = {
-                    "subjectSelector": [f"bal-{row['id']}-"],
-                    "pingConfig": observatory(str(served.get("subJsonObservatory") or "")),
-                }
-            docs.append(doc)
+            if row["enabled"] and members:
+                docs.append(self._balancer_doc(row, members, baked, served))
         return docs
+
+    def _baked(self, served: dict) -> dict:
+        """The template of every document, as NewSubJsonService and bakedTemplate make it:
+        subJsonRules (a JSON array; anything else is ignored) before the template's own rule,
+        only when no JSON routing profile is set; a profile (v3.8+) replaces the dns and the
+        routing (applyJsonRouting); a valid subJsonDns (v3.8+) then replaces the dns."""
+        baked = copy.deepcopy(JSON_TEMPLATE)
+        rules = str(served.get("subJsonRules") or "")
+        profile = str(served.get("subJsonRoutingRules") or "") if self.release >= (3, 8) else ""
+        if not profile and rules:
+            try:
+                parsed = json.loads(rules)
+            except ValueError:
+                parsed = None
+            if isinstance(parsed, list):
+                baked["routing"]["rules"] = parsed + baked["routing"]["rules"]
+        spec = routing_spec(profile)
+        if spec is not None:
+            apply_json_routing(baked, spec)
+        if self.release >= (3, 8):
+            try:
+                dns = json_dns(str(served.get("subJsonDns") or ""))
+            except ValueError:
+                dns = None  # the panel logs it and keeps the template's DNS
+            if dns is not None:
+                baked["dns"] = dns
+        return baked
+
+    def _balancer_doc(self, row: dict, members: list, baked: dict, served: dict) -> dict:
+        """buildBalancerConfig: the members retagged under `bal-<id>-`, the template's
+        outbounds after them; every rule to `proxy` goes to the balancer instead, the
+        template's last rule too; the costs only when a member has its own weight."""
+        prefix = f"bal-{row['id']}-"
+        weights = row.get("memberWeights") or {}
+        outbounds: list = []
+        costs: list = []
+        weighted = False
+        for item in members:
+            proxy = self._proxy(item)
+            base = prefix + (item["protocol"] or "other")
+            tag = base
+            n = 2
+            while any(o["tag"] == tag for o in outbounds):
+                tag, n = f"{base}-{n}", n + 1
+            proxy["tag"] = tag
+            outbounds.append(proxy)
+            weight = weights.get(str(item["id"]))
+            own = isinstance(weight, (int, float)) and weight > 0
+            weighted = weighted or own
+            costs.append({"regexp": True, "match": f"^{tag}$", "value": weight if own else 1.0})
+        strategy: dict = {"type": row["strategy"]}
+        if row["strategy"] == "leastLoad" and weighted:
+            strategy["settings"] = {"costs": costs}
+        balancer = {"tag": "balancer", "selector": [prefix], "strategy": strategy}
+        doc = copy.deepcopy(baked)
+        rules = []
+        for rule in doc["routing"].get("rules") or []:
+            if isinstance(rule, dict) and rule.get("outboundTag") == "proxy":
+                rule = {k: v for k, v in rule.items() if k != "outboundTag"}
+                rule["balancerTag"] = "balancer"
+            rules.append(rule)
+        doc["routing"]["rules"] = rules
+        doc["routing"]["balancers"] = [balancer]
+        doc["outbounds"] = outbounds + copy.deepcopy(JSON_TEMPLATE["outbounds"])
+        doc["remarks"] = row["remark"]
+        if row["strategy"] in ("leastLoad", "leastPing"):
+            balancer["fallbackTag"] = outbounds[0]["tag"]
+            doc["burstObservatory"] = {
+                "subjectSelector": [prefix],
+                "pingConfig": observatory(str(served.get("subJsonObservatory") or "")),
+            }
+        return doc
 
     def _email_of(self, item: dict, sub_id: str) -> str:
         return next((c.get("email", "") for c in self._clients_of(item)
@@ -616,19 +697,11 @@ class FakeXui:
         return self._ok(None)
 
     def sub_json_rules(self) -> list:
-        """The rules of a JSON subscription answer, as 3x-ui puts them (K35): subJsonRules
-        before its own, only when no JSON routing profile is set."""
+        """The rules of a JSON subscription answer, as 3x-ui puts them (K35): the routing of
+        the baked template, so subJsonRules before its own only without a JSON routing
+        profile (the documents of the inbounds; a balancer's turns `proxy` to itself)."""
         served = self.served if self.served is not None else self._typed()
-        rules = str(served.get("subJsonRules") or "")
-        profile = str(served.get("subJsonRoutingRules") or "")
-        extra: list = []
-        if not profile and rules:
-            try:
-                parsed = json.loads(rules)
-            except ValueError:
-                parsed = None
-            extra = parsed if isinstance(parsed, list) else []
-        return extra + copy.deepcopy(JSON_DEFAULT_RULES)
+        return self._baked(served)["routing"]["rules"]
 
     # -- settings (§7.6 «Настройки», K31) --------------------------------------
     @property
@@ -675,7 +748,6 @@ class FakeXui:
         served = self.served if self.served is not None else self._typed()
         happ = re.search(r"(?i)\bhapp\b", user_agent) is not None
         enabled = served.get("subEnableRouting") is True
-        rules = str(served.get("subRoutingRules") or "")
         headers: dict = {}
         if self.release < (3, 8):
             if self.release >= (3, 0):
@@ -690,9 +762,23 @@ class FakeXui:
             ping = str(served.get("subHappPingType") or "").strip()
             if managed and ping:
                 headers["Ping-Type"] = "proxy" if ping.lower() == "http" else ping
-        if rules.strip():
-            headers["Routing"] = rules
+        routing = self._routing_header(served)
+        if routing:
+            headers["Routing"] = routing
         return headers
+
+    def _routing_header(self, served: dict) -> str:
+        """The Routing header (ApplyCommonHeaders, v3.12): the Happ profile of the settings as
+        it is set, whatever its length (resolveRoutingSource hands an inline value back
+        untouched); a remote URL only from the cache of the cron job, which the fake never
+        warms; without a Happ profile, the JSON routing profile as a deeplink, capped at 8 KB
+        (remoteRoutingHappMaxValue; seen in v3.12, earlier releases not checked)."""
+        rules = str(served.get("subRoutingRules") or "")
+        if not rules.strip():
+            if self.release < (3, 12):
+                return ""
+            return json_routing_header(str(served.get("subJsonRoutingRules") or ""))
+        return "" if remote_routing(rules) else rules
 
     def _update_settings(self, data: Any) -> tuple[int, bytes]:
         if not isinstance(data, dict):
@@ -709,6 +795,15 @@ class FakeXui:
         if typed:
             # Gin binds the body into AllSetting: "true" for a bool fails the whole write.
             raise ContractError(f"settings update with mistyped {sorted(typed)}")
+        if "subJsonDns" in data and self.release >= (3, 8):
+            if not isinstance(data["subJsonDns"], str):
+                raise ContractError("subJsonDns is a string of JSON in AllSetting")
+            try:
+                json_dns(data["subJsonDns"])
+            except ValueError as error:
+                # validateSubJsonDnsSetting (K49): the whole write is refused, nothing saved
+                return self._fail(f"Modify settings (JSON subscription DNS is invalid: {error})")
+            data = {**data, "subJsonDns": data["subJsonDns"].strip()}  # stored trimmed
         cert, key = str(data.get("webCertFile") or ""), str(data.get("webKeyFile") or "")
         if bool(cert) != bool(key):
             return self._fail("both the certificate and its key are needed")
@@ -815,8 +910,6 @@ class FakeXui:
 
 def reaches_host(target: str) -> bool:
     """3x-ui's isPublicRelayTarget, negated: loopback, private, a name without a dot."""
-    import ipaddress
-
     host, _, port = target.strip().rpartition(":")
     if not port or target.startswith(("/", "@")):
         return True
@@ -907,6 +1000,244 @@ def observatory(text: str) -> dict:
     if parsed.get("httpMethod") in ("HEAD", "GET"):
         ping["httpMethod"] = parsed["httpMethod"]
     return ping
+
+
+# -- the JSON subscription's DNS and routing profile (K49) ----------------------------------
+DNS_TYPES = {"tag": str, "queryStrategy": str, "disableCache": bool, "disableFallback": bool,
+             "disableFallbackIfMatch": bool, "enableParallelQuery": bool, "serveStale": bool,
+             "useSystemHosts": bool}  # fmt: skip
+SERVER_TYPES = {"tag": str, "queryStrategy": str, "skipFallback": bool, "port": int,
+                "domains": list, "expectedIPs": list, "expectIPs": list,
+                "unexpectedIPs": list}  # fmt: skip
+
+
+def json_dns(raw: str) -> Optional[dict]:
+    """dnsconf.Parse of subJsonDns (v3.8+): blank — no override; a JSON array — those
+    servers; an object — the dns block itself; at least one server, each a non-blank string
+    or an object with an address; a clientIp is an IP. ValueError: why the panel refuses
+    it. Of xray's own schema (conf.DNSConfig) only the usual fields' types are checked."""
+    text = raw.strip()
+    if not text:
+        return None
+    try:
+        decoded = json.loads(text)
+    except ValueError as error:
+        raise ValueError(f"invalid DNS JSON: {error}") from None
+    if isinstance(decoded, list):
+        block = {"servers": decoded}
+    elif isinstance(decoded, dict):
+        block = decoded
+    else:
+        raise ValueError("DNS config must be a JSON object or an array of servers")
+    _dns_schema(block)
+    servers = block.get("servers") or []
+    if not servers:
+        # xray falls back to the system resolver: lookups would leave the tunnel
+        raise ValueError('"servers" must list at least one DNS server')
+    for index, entry in enumerate(servers, 1):
+        label = f"DNS server #{index}"
+        if isinstance(entry, str):
+            if not entry.strip():
+                raise ValueError(f"{label} is empty")
+        elif isinstance(entry, dict):
+            address = entry.get("address")
+            if not (isinstance(address, dict) or (isinstance(address, str) and address.strip())):
+                raise ValueError(f'{label} needs a non-empty "address"')
+        else:
+            raise ValueError(f"{label} must be a string or an object")
+    clients = [("dns", block.get("clientIp"))] + [
+        (f"DNS server #{i}", s.get("clientIp")) for i, s in enumerate(servers, 1)
+        if isinstance(s, dict)]  # fmt: skip
+    for label, value in clients:
+        if value is not None and not _is_ip(value):
+            raise ValueError(f"{label} clientIp must be an IP address")
+    return block
+
+
+def _dns_schema(block: dict) -> None:
+    """What json.Unmarshal into conf.DNSConfig refuses, for the fields KERBEROS meets."""
+    _dns_fields(block, DNS_TYPES)
+    servers = block.get("servers")
+    if servers is not None and not isinstance(servers, list):
+        raise ValueError("invalid DNS config: servers must be an array")
+    for entry in servers or []:
+        if isinstance(entry, dict):
+            _dns_fields(entry, SERVER_TYPES)
+    hosts = block.get("hosts")
+    if hosts is not None and not (isinstance(hosts, dict) and all(
+            isinstance(v, str) or (isinstance(v, list) and all(isinstance(x, str) for x in v))
+            for v in hosts.values())):  # fmt: skip
+        raise ValueError("invalid DNS config: hosts must map names to addresses")
+
+
+def _dns_fields(where: dict, types: dict) -> None:
+    for key, kind in types.items():
+        value = where.get(key)
+        wrong = value is not None and (not isinstance(value, kind) or (
+            kind is int and isinstance(value, bool)))  # fmt: skip
+        if wrong or (kind is list and value is not None
+                     and not all(isinstance(v, str) for v in value)):  # fmt: skip
+            raise ValueError(f"invalid DNS config: {key} of a wrong type")
+
+
+def _is_ip(value: Any) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        ipaddress.ip_address(value)
+    except ValueError:
+        return False
+    return True
+
+
+def remote_routing(raw: str) -> bool:
+    """ParseRemoteRoutingURL: one line starting with https:// is a remote source."""
+    text = raw.strip()
+    return bool(text) and "\r" not in text and "\n" not in text and text.lower().startswith(
+        "https://")  # fmt: skip
+
+
+def decode_b64(value: str) -> Optional[bytes]:
+    """decodeRoutingBase64: standard or URL alphabet, with or without padding."""
+    text = value.strip()
+    for alphabet, padded in ((b"+/", True), (b"+/", False), (b"-_", True), (b"-_", False)):
+        candidate = text
+        if padded and len(text) % 4:
+            continue
+        if not padded:
+            if "=" in text:
+                continue
+            candidate += "=" * (-len(text) % 4)
+        try:
+            return base64.b64decode(candidate, altchars=alphabet, validate=True)
+        except (binascii.Error, ValueError):
+            continue
+    return None
+
+
+def _routing_object(payload: Union[str, bytes]) -> Optional[dict]:
+    try:
+        parsed = json.loads(payload)
+    except ValueError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _go_json(value: Any) -> str:
+    """json.Marshal: compact, keys sorted, UTF-8, `<`, `>`, `&` escaped."""
+    text = json.dumps(value, separators=(",", ":"), sort_keys=True, ensure_ascii=False)
+    for char, escaped in (("<", "\\u003c"), (">", "\\u003e"), ("&", "\\u0026"),
+                          (" ", "\\u2028"), (" ", "\\u2029")):  # fmt: skip
+        text = text.replace(char, escaped)
+    return text
+
+
+def happ_routing(raw: str) -> Optional[str]:
+    """normalizeHappRouting: a JSON object compacted into `happ://routing/onadd/<base64>`;
+    a Happ deeplink with an object inside, or `happ://routing/off`, as it is; None: none."""
+    text = raw.strip()
+    if text.startswith("{"):
+        parsed = _routing_object(text)
+        if parsed is None:
+            return None
+        return "happ://routing/onadd/" + base64.b64encode(_go_json(parsed).encode()).decode()
+    if text == "happ://routing/off":
+        return text
+    if "\r" in text or "\n" in text:
+        return None
+    for prefix in ("happ://routing/onadd/", "happ://routing/add/"):
+        if text.startswith(prefix):
+            payload = decode_b64(text[len(prefix) :])
+            return text if payload is not None and _routing_object(payload) is not None else None
+    return None
+
+
+def json_routing_header(raw: str) -> str:
+    """jsonRoutingHeaderSource: the JSON routing profile as a Routing header value, blank
+    when it is unusable or longer than 8 KB; a remote one is cold in the fake."""
+    text = raw.strip()
+    if not text:
+        return ""
+    if text.startswith("incy://"):
+        prefix = "incy://routing/onadd/"
+        payload = decode_b64(text[len(prefix) :]) if text.startswith(prefix) else None
+        if payload is None or _routing_object(payload) is None or len(text.encode()) > ROUTING_MAX:
+            return ""
+        return text
+    if remote_routing(text):
+        return ""
+    content = happ_routing(text)
+    return content if content and len(content.encode()) <= ROUTING_MAX else ""
+
+
+SPEC_STRINGS = ("DomainStrategy", "RemoteDNSDomain", "RemoteDNSIP", "DomesticDNSDomain",
+                "DomesticDNSIP")  # fmt: skip
+SPEC_LISTS = ("DirectSites", "DirectIp", "ProxySites", "ProxyIp", "BlockSites", "BlockIp")
+
+
+def routing_spec(raw: str) -> Optional[dict]:
+    """parseJsonRoutingSpec of subJsonRoutingRules: an inline object or a happ/incy
+    deeplink; None: nothing to apply (blank, unusable, or a remote URL: the fake fetches
+    none, so it is cold, as the real panel finds it before its cron job warms it)."""
+    text = raw.strip()
+    if not text or remote_routing(text):
+        return None
+    prefix = next((p for p in DEEPLINKS if text.startswith(p)), None)
+    if prefix is not None:
+        payload: Union[str, bytes, None] = decode_b64(text[len(prefix) :])
+    else:
+        payload = text if text.startswith("{") else None
+    found = _routing_object(payload) if payload is not None else None
+    if found is None:
+        return None
+    spec: dict = {}
+    for key in SPEC_STRINGS:
+        value = found.get(key)
+        if value is not None and not isinstance(value, str):
+            return None
+        spec[key] = value or ""
+    for key in SPEC_LISTS:
+        value = found.get(key)
+        if value is not None and not (
+                isinstance(value, list) and all(isinstance(v, str) for v in value)):  # fmt: skip
+            return None
+        spec[key] = value or []
+    hosts, order = found.get("DnsHosts"), found.get("RouteOrder")
+    if hosts is not None and not (isinstance(hosts, dict)
+                                  and all(isinstance(v, str) for v in hosts.values())):  # fmt: skip
+        return None
+    if order is not None and not isinstance(order, str):
+        return None
+    spec["DnsHosts"] = hosts or {}
+    spec["RouteOrder"] = []
+    for segment in (order or "").split("-"):
+        if segment in ("block", "proxy", "direct") and segment not in spec["RouteOrder"]:
+            spec["RouteOrder"].append(segment)
+    return spec if any(spec.values()) else None
+
+
+def apply_json_routing(config: dict, spec: dict) -> None:
+    """applyJsonRouting: the profile's dns and routing replace the template's."""
+    domestic = spec["DomesticDNSDomain"] or (
+        f"https://{spec['DomesticDNSIP'] or '77.88.8.8'}/dns-query")  # fmt: skip
+    remote = spec["RemoteDNSDomain"] or f"https://{spec['RemoteDNSIP'] or '8.8.8.8'}/dns-query"
+    servers: list = []
+    if spec["DirectSites"]:
+        servers.append({"address": domestic, "domains": spec["DirectSites"]})
+    servers.append({"address": remote, "skipFallback": False})
+    dns: dict = {"tag": "dns_out", "queryStrategy": "UseIP", "servers": servers}
+    if spec["DnsHosts"]:
+        dns["hosts"] = spec["DnsHosts"]
+    rules: list = []
+    for group in spec["RouteOrder"] or ["block", "direct", "proxy"]:
+        for key, field in (("domain", "Sites"), ("ip", "Ip")):
+            values = spec[group.capitalize() + field]
+            if values:
+                rules.append({"type": "field", key: values, "outboundTag": group})
+    rules.append({"type": "field", "network": "tcp,udp", "outboundTag": "proxy"})
+    config["dns"] = dns
+    config["routing"] = {"domainStrategy": spec["DomainStrategy"] or "IPIfNonMatch",
+                         "rules": rules}  # fmt: skip
 
 
 def _object(value: Any) -> dict:

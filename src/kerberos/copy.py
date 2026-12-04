@@ -675,6 +675,16 @@ TEXT: dict[str, str] = {
     "names.main": "Основной",
     "names.reserve": "Резерв",
     "names.auto": "🔄 Авто",
+    # K49: the name of the routing profile KERBEROS writes for Happ and Incy
+    "xui_routing.profile.name": "KERBEROS ROUTING",
+    "fix.xui_routing.short_profile": (
+        "Подписка идёт через обратный прокси (subURI): полный профиль в заголовке не пройдёт "
+        "через nginx, KERBEROS запишет короткий"
+    ),
+    "fix.xui_routing.short_profile.long": (
+        "Полный профиль длиннее 8 КБ: такой заголовок подписки не везде пройдёт, KERBEROS "
+        "запишет короткий"
+    ),
     "s5.whois.question.xui": (
         "Узнать страну серверов через whois.cymru.com? По ней KERBEROS назовёт конфиги "
         "в Happ: «Нидерланды (Основной)» с флагом страны. Запрос передаст адреса серверов "
@@ -948,14 +958,38 @@ TEXT: dict[str, str] = {
         "а сами работают медленнее"
     ),
     "check.xui.sub_json_ru.how": (
-        "KERBEROS дописывает в правила JSON-подписки российские сайты напрямую и блок MAX"
+        "KERBEROS дописывает в правила JSON-подписки полный конфиг KERBEROS: российские сайты "
+        "напрямую, DNS через DoH, блок MAX"
     ),
     "check.xui.sub_json_ru.manual": (
         "в 3x-ui «Настройки → Подписка → JSON» добавьте в свой профиль маршрутизации "
         "российские сайты напрямую или уберите его, тогда KERBEROS допишет правила сам"
     ),
     "check.xui.sub_json_ru.short": "JSON-подписка: российские сайты через сервер",
-    "fix.xui.sub_json.label": "JSON-подписка: российские сайты напрямую",
+    "fix.xui.sub_json.label": "JSON-подписка: полный конфиг KERBEROS — правила и DNS",
+    "check.xui.sub_json_full.title": "Клиенты 3x-ui получают не весь конфиг KERBEROS",
+    "check.xui.sub_json_full.threat": (
+        "Банки, госсервисы, VK, Ozon и сотни российских сайтов не из короткого списка идут "
+        "через сервер и видят его IP, DNS идёт без DoH"
+    ),
+    "check.xui.sub_json_full.how": (
+        "KERBEROS запишет в JSON-подписку и профиль Happ полный конфиг, как у Remnawave: "
+        "банки, госсервисы, российские сайты и адреса напрямую, DNS через DoH, MAX "
+        "заблокирован. Ваши правила останутся первыми."
+    ),
+    "check.xui.sub_json_full.manual": (
+        "в 3x-ui «Настройки → Подписка → JSON» сделайте правила массивом JSON или очистите их "
+        "и запустите KERBEROS снова"
+    ),
+    "check.xui.sub_json_full.short": "не весь конфиг KERBEROS в подписке",
+    "check.xui.sub_json_base.title": "Часть JSON-подписки задаёт сама 3x-ui",
+    "check.xui.sub_json_base.threat": "",
+    "check.xui.sub_json_base.how": (
+        "3x-ui не даёт поменять стратегию доменов, DNS-выход, политику, журнал, локальные "
+        "входы и IPv4 у прямого выхода: они вшиты в её шаблон клиента. Правила и DNS — как в "
+        "конфиге KERBEROS."
+    ),
+    "check.xui.sub_json_base.short": "JSON-подписка: основу задаёт 3x-ui",
     "check.xui.reserve_missing.title": "У сервера нет резервного",
     "check.xui.reserve_missing.threat": (
         "Если IP сервера заблокируют, клиенты останутся без VPN, пока вы не раздадите им "
@@ -985,7 +1019,7 @@ TEXT: dict[str, str] = {
         "на резерв работает, когда выбран он. Другие программы получают ссылки, как раньше. "
         "Клиенты основного сервера появятся и на резервном."
     ),
-    "fix.xui.sub_json.short": "JSON-подписка: российские сайты напрямую",
+    "fix.xui.sub_json.short": "JSON-подписка: полный конфиг KERBEROS",
     "check.dpi.fragment.title": "Фрагментация ClientHello не нужна",
     "check.dpi.fragment.threat": "",
     "check.dpi.fragment.how": "со своим доменом SNI совпадает с IP: резать нечего",

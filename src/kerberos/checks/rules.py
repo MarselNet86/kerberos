@@ -826,6 +826,53 @@ def xui_sub_json_ru(data: CheckInput) -> list[Finding]:
                     fix_id=fix_id)]  # fmt: skip
 
 
+@check("xui.sub_json_full", "routing", "medium", "xui.sub_json", "fix", panels=("3x-ui",))
+def xui_sub_json_full(data: CheckInput) -> list[Finding]:
+    """K49: the clients of 3x-ui get a short cut of the config of KERBEROS, not the whole of
+    it (§7.6 «JSON-подписка»): the JSON subscription, on and with no JSON routing profile,
+    lacks some full rule of KERBEROS (whatever own domains they carry) or, from v3.8, has an
+    empty `subJsonDns`; or the Happ profile is KERBEROS's of before v62. One finding a part,
+    only where it is so and only where KERBEROS writes the settings: the person's rules, DNS
+    and profile are not judged, and the scores of before stay as they were."""
+    from kerberos.fixes import xui_routing
+
+    routing = (data.snapshot.panel_info or {}).get("routing")
+    if not routing or not routing.get("happ") or not routing.get("writable"):
+        return []
+    result = []
+    if routing.get("json") and not str(routing.get("jsonRouting") or "").strip():
+        rules = xui_routing.parse_json_rules(str(routing.get("jsonRules") or ""))
+        empty_dns = routing.get("jsonDns") is not None and not routing["jsonDns"].strip()
+        if rules is None or not xui_routing.has_full_rules(rules) or empty_dns:
+            # Rules that are not a JSON array: xui.sub_json refuses them, a manual finding.
+            fix_id = "xui.sub_json" if rules is not None else None
+            result.append(finding("xui.sub_json_full", "panel", False, {"part": "json"},
+                                  fix_id=fix_id))  # fmt: skip
+    profile = xui_routing.parse_routing(routing["rules"])
+    if xui_routing.is_kerberos(profile):
+        domains = [d for item in data.nodes for d in data.own_domains(item)]
+        domains += xui_routing.reserve_domains(data.snapshot.panel_info or {})
+        proxied = bool(routing.get("proxied"))
+        if not xui_routing.profile_current(profile, list(dict.fromkeys(domains)), proxied):
+            result.append(finding("xui.sub_json_full", "panel", False, {"part": "happ"},
+                                  fix_id="xui.sub_routing"))  # fmt: skip
+    return result
+
+
+@check("xui.sub_json_base", "routing", "info", None, "explain", panels=("3x-ui",))
+def xui_sub_json_base(data: CheckInput) -> list[Finding]:
+    """K49: what 3x-ui does not let anyone change in its JSON subscription: the domain
+    strategy, the `dns-out` outbound, the policy, the log, the local inbounds and IPv4 of the
+    direct outbound live in its client template (internal/sub/default.json). An explanation
+    where the subscription takes the rules of KERBEROS."""
+    routing = (data.snapshot.panel_info or {}).get("routing")
+    if not routing or not routing.get("happ") or not routing.get("writable"):
+        return []
+    if not routing.get("json") or str(routing.get("jsonRouting") or "").strip():
+        return []
+    return [finding("xui.sub_json_base", "panel", False)]
+
+
 def xray_finding(data: CheckInput, check_id: str, ok_of) -> list[Finding]:
     """K35: one of the two checks of the Xray template of 3x-ui (§7.6 «Шаблон Xray»)."""
     xray = (data.snapshot.panel_info or {}).get("xray")

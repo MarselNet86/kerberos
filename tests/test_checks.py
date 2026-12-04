@@ -62,6 +62,9 @@ RESERVE_KEYS = {"xui.reserve_hostkey", "xui.reserve_sni"}  # K41, K44: reserves 
 # so its score stays. Covered in test_reality_443.py.
 PORT_443 = {"xui.reality_port"}
 SUB_NAMES = {"xui.sub_names"}  # K47: names and probe of the 3x-ui reserve
+# K49: the full config of KERBEROS in the subscription of 3x-ui, and what 3x-ui keeps its own.
+# Covered in test_xui_full_config.py.
+FULL_CONFIG = {"xui.sub_json_full", "xui.sub_json_base"}
 
 
 @pytest.fixture(scope="module")
@@ -76,7 +79,7 @@ def results(data, check_id):
 def test_registry_is_section_10_2():
     run_checks(demo_input()[1])  # registers the rules
     others = (XUI_ONLY | RENEWALS | PROFILELESS | RU_HOSTER | OLD_KERBEROS | RESERVE_KEYS
-              | PORT_443 | SUB_NAMES)  # fmt: skip
+              | PORT_443 | SUB_NAMES | FULL_CONFIG)  # fmt: skip
     assert {item.check_id for item in REGISTRY} == SECTION_10_2 | others
 
 

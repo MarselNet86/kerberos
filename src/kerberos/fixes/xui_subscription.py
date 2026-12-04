@@ -8,6 +8,11 @@ Changes of the panel's own settings, through its API (§7.6 «Настройки
 - xui.sub_json (K35): the same profile as Xray rules in `subJsonRules` of the JSON
   subscription, after the person's own rules.
 
+K49: both carry the full client config of the templates of §10.9 (fixes/xui_routing.py): the
+Happ and Incy profile «KERBEROS ROUTING» with the full lists, `subJsonRules` with the 16 full
+rules and, from v3.8, `subJsonDns` with the DNS of the template. The own domains are those of
+this server and its reserve (PanelFixes.xui_domains).
+
 With the Happ headers on and the routing off, 3x-ui sends every Happ client
 «Routing-Enable: 0» (internal/sub/controller.go, ApplyCommonHeaders), and Happ switches off
 the routing a person turned on in the app. So the ping type goes only with the routing on, and
@@ -22,16 +27,18 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Sequence
 from typing import Any, Callable, Optional
 
 from kerberos.fixes.panel_changes import diff_text
 from kerberos.fixes.xui_routing import (
     is_kerberos,
-    json_rules,
+    merged_rules,
     parse_json_rules,
     parse_routing,
-    routing_link,
     truthy,
+    wanted_dns,
+    written_link,
 )
 
 ROUTING = "xui.sub_routing"
@@ -40,7 +47,10 @@ SUB_JSON = "xui.sub_json"  # K35: the rules of the JSON subscription
 FIXES = (ROUTING, PING, SUB_JSON)
 KEYS = ("subEnableRouting", "subRoutingRules", "subIncyEnableRouting", "subIncyRoutingRules",
         "subHappAutoDetect", "subHappPingType", "subJsonEnable", "subJsonRules",
-        "subJsonRoutingRules")  # fmt: skip
+        "subJsonRoutingRules", "subJsonDns")  # fmt: skip
+# K49: the reverse proxy URI of the subscription (v3.4+), read, never written: set, the Happ
+# profile goes short (xui_routing.short_reason).
+PROXY_URI = "subURI"
 # HEAD through the tunnel, as Remnawave's sub.ping_type writes; the panel offers proxy,
 # proxy-head, tcp and icmp (frontend HappSettingsContent.tsx), and sends http as proxy.
 PING_TYPE = "proxy-head"
@@ -63,16 +73,17 @@ def own_profile(routing: dict) -> bool:
     return bool(text) and not is_kerberos(parse_routing(text))
 
 
-def wanted(fix_id: str, view: dict) -> tuple[dict, Optional[str]]:
+def wanted(fix_id: str, view: dict,
+           domains: Sequence[str] = ()) -> tuple[dict, Optional[str]]:  # fmt: skip
     """What the change writes, read against the settings as they are now; or why it does not
-    (nothing is written then)."""
+    (nothing is written then). `domains`: the own domains of this server and its reserve."""
     if fix_id == ROUTING:
         if "subEnableRouting" not in view:
             return {}, "xui_settings_old"
-        link = routing_link()
+        link = written_link(domains, proxied(view))
         changes: dict = {"subEnableRouting": True, "subRoutingRules": link}
         # Incy takes a routing link of any scheme (#6062 of 3x-ui); one of its own stays,
-        # and one KERBEROS wrote before K36 gets the new link, switched on or off as it is.
+        # and one KERBEROS wrote (any version) gets the new link, switched on or off as it is.
         incy = str(view.get("subIncyRoutingRules") or "").strip()
         if "subIncyRoutingRules" in view and not incy:
             changes.update(subIncyEnableRouting=True, subIncyRoutingRules=link)
@@ -86,14 +97,25 @@ def wanted(fix_id: str, view: dict) -> tuple[dict, Optional[str]]:
         own_profile = str(view.get("subJsonRoutingRules") or "").strip()
         if not truthy(view.get("subJsonEnable")) or own_profile or rules is None:
             return {}, "changed_in_panel"  # switched off, or the person's own routing now
-        # The person's rules first: their choice wins; KERBEROS's after them, once.
-        new = rules + [r for r in json_rules() if r not in rules]
-        return {"subJsonRules": json.dumps(new, ensure_ascii=False)}, None
+        # The person's rules first: their choice wins; the full rules of KERBEROS after
+        # them, once, in place of any KERBEROS wrote before (K49).
+        new = merged_rules(rules, domains)
+        changes = {"subJsonRules": json.dumps(new, ensure_ascii=False)}
+        if "subJsonDns" in view:  # v3.8+: the DNS of the template, unless the person's own
+            dns = wanted_dns(str(view.get("subJsonDns") or ""), domains)
+            if dns is not None:
+                changes["subJsonDns"] = dns
+        return changes, None
     if "subHappPingType" not in view:
         return {}, "xui_settings_old"
     if not truthy(view.get("subEnableRouting")):
         return {}, ROUTING_OFF
     return {"subHappAutoDetect": True, "subHappPingType": PING_TYPE}, None
+
+
+def proxied(view: dict) -> bool:
+    """The subscription is served behind a reverse proxy (`subURI` set)."""
+    return bool(str(view.get(PROXY_URI) or "").strip())
 
 
 def norm(value: Any) -> str:
@@ -108,7 +130,8 @@ def same(a: dict, b: dict) -> bool:
 
 
 def write(client: Any, change: dict, save: Callable[[], None],
-          snapshot: Callable[[dict], None]) -> Optional[str]:  # fmt: skip
+          snapshot: Callable[[dict], None],
+          domains: Sequence[str] = ()) -> Optional[str]:  # fmt: skip
     """Read, journal the old values, write, restart. None: written; else the code of why
     nothing was. The old values go first: a write cut short is undone from them."""
     from kerberos.panel.xui import SettingsTooOld
@@ -117,7 +140,7 @@ def write(client: Any, change: dict, save: Callable[[], None],
         view = client.settings()
     except SettingsTooOld:
         return "xui_settings_old"
-    changes, refusal = wanted(change["fixId"], view)
+    changes, refusal = wanted(change["fixId"], view, domains)
     if refusal:
         return refusal
     old = {key: view.get(key) for key in changes}
@@ -170,11 +193,20 @@ def undo(client: Any, change: dict,
 # -- the plan (§6 S7) ---------------------------------------------------------------
 def plan(items: dict, data: Any) -> None:
     """build_plan, once the defaults are marked: the person's own profile is theirs to
-    replace (unmarked), and the ping type waits for the routing."""
-    routing_info = (data.snapshot.panel_info or {}).get("routing") or {}
+    replace (unmarked), the ping type waits for the routing, and the row says why the Happ
+    profile goes short (K49)."""
+    from kerberos.fixes.xui_routing import reserve_domains, short_reason
+
+    info = data.snapshot.panel_info or {}
+    routing_info = info.get("routing") or {}
     routing = items.get(("panel", ROUTING))
     if routing is not None:
-        routing.params = {"own": own_profile(routing_info)}
+        domains = [d for node in data.nodes for d in data.own_domains(node)]
+        domains += [i.params["domain"] for i in items.values()
+                    if i.fix_id == "self_steal" and i.params.get("domain")]  # fmt: skip
+        domains += reserve_domains(info)
+        short = short_reason(list(dict.fromkeys(domains)), bool(routing_info.get("proxied")))
+        routing.params = {"own": own_profile(routing_info), "short": short}
         if routing.params["own"]:
             routing.selected = False
     ping = items.get(("panel", PING))

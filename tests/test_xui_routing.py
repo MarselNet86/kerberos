@@ -23,7 +23,9 @@ def test_the_link_of_kerberos_is_a_happ_profile_with_russia_directly():
     link = xui_routing.routing_link()
     assert link.startswith("happ://routing/onadd/") and "\n" not in link
     profile = xui_routing.parse_routing(link)
-    assert profile == xui_routing.PROFILE
+    # K49: the short profile «KERBEROS ROUTING», the lists of before v62
+    assert profile == xui_routing.short_profile() and profile["Name"] == "KERBEROS ROUTING"
+    assert profile["DirectSites"] == xui_routing.PROFILE["DirectSites"]
     assert xui_routing.profile_ru_direct(profile)
     assert "domain:max.ru" in profile["BlockSites"], "as the KERBEROS templates (§10.9)"
 

@@ -371,7 +371,7 @@ class XuiClient:
         key there means the feature is there. None: a panel known to be older than v3.2
         (its read carries the secrets: not asked at all), or one that refused."""
         from kerberos.fixes import xui_names
-        from kerberos.fixes.xui_subscription import KEYS, may_read
+        from kerberos.fixes.xui_subscription import KEYS, PROXY_URI, may_read
 
         if not may_read(version):
             return None
@@ -379,7 +379,7 @@ class XuiClient:
             view = self.settings()
         except (SettingsTooOld, PanelError):
             return None
-        return {key: view[key] for key in (*KEYS, *xui_names.KEYS) if key in view}
+        return {key: view[key] for key in (*KEYS, PROXY_URI, *xui_names.KEYS) if key in view}
 
     def xray_template(self) -> dict:
         """K35: the Xray template of this server and the outbound test URL (v3.0+, None

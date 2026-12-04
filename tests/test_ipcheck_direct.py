@@ -13,7 +13,7 @@ from helpers import seen
 from test_no_common_signature import APPLY, run_fix
 from test_one_button import GO, PANEL, TO_START, xui_fix
 from test_xui_flow import ROLLBACK, last_run
-from test_xui_subscription import LINK, found, kept, own_link, routing, table, view
+from test_xui_subscription import FULL, LINK, found, full, kept, own_link, routing, table, view
 
 import kerberos.checks.rules  # noqa: F401  (registers the checks)
 from kerberos import templates
@@ -65,22 +65,24 @@ def test_kerberos_template_of_before_is_its_own_and_a_hand_edit_is_not(kind):
 
 
 def test_the_happ_profile_and_the_json_rules_carry_them():
-    profile = xui_routing.parse_routing(LINK)
-    assert profile == xui_routing.PROFILE and xui_routing.profile_ipcheck_direct(profile)
-    assert xui_routing.profile_ru_direct(profile), "Russia directly, as before"
+    # K49: the short profile (the line to paste) and the full one both carry them
+    for link in (LINK, FULL):
+        profile = xui_routing.parse_routing(link)
+        assert xui_routing.profile_ipcheck_direct(profile), link[:40]
+        assert xui_routing.profile_ru_direct(profile), "Russia directly, as before"
     assert xui_routing.is_kerberos(xui_routing.parse_routing(OLD_LINK))
     assert not xui_routing.profile_ipcheck_direct(xui_routing.BEFORE_K36)
-    rules = xui_routing.json_rules()
-    assert rules[-1] == {"type": "field", "outboundTag": "direct", "domain": SITES}
+    rules = xui_routing.full_json_rules()
+    assert rules.count({"type": "field", "domain": SITES, "outboundTag": "direct"}) == 1
     assert xui_routing.json_rules_ru_direct(json.dumps(rules))
 
 
-def test_json_rules_of_before_get_only_the_new_rule_once():
-    old = xui_routing.json_rules()[:3]
+def test_json_rules_of_before_give_way_to_the_full_ones_once():
+    old = xui_routing.old_json_rules()[:3]  # the rules of before K36
     values = view(subJsonEnable=True, subJsonRules=json.dumps(old))
     changes, refusal = xui_subscription.wanted("xui.sub_json", values)
     assert refusal is None
-    assert json.loads(changes["subJsonRules"]) == xui_routing.json_rules()
+    assert json.loads(changes["subJsonRules"]) == xui_routing.full_json_rules()
     again, _ = xui_subscription.wanted("xui.sub_json", {**values, **changes})
     assert again == changes, "a second write changes nothing"
 
@@ -160,7 +162,7 @@ def test_kerberos_profile_of_before_is_not_the_persons_and_its_row_is_marked():
                 for f in spec(c).rule(data) if not f["ok"]]  # fmt: skip
     [item] = build_plan(findings, data, None, {})
     assert item.fix_id == "xui.sub_routing" and item.risk == "low"
-    assert item.params == {"own": False} and item.selected
+    assert item.params == {"own": False, "short": None} and item.selected
 
 
 def test_incy_with_kerberos_link_of_before_gets_the_new_one_as_it_is_switched():
@@ -168,8 +170,8 @@ def test_incy_with_kerberos_link_of_before_gets_the_new_one_as_it_is_switched():
                   subIncyEnableRouting=False, subIncyRoutingRules=OLD_LINK)  # fmt: skip
     changes, refusal = xui_subscription.wanted("xui.sub_routing", values)
     assert refusal is None
-    assert changes == {"subEnableRouting": True, "subRoutingRules": LINK,
-                       "subIncyRoutingRules": LINK}, "Incy stays switched off"  # fmt: skip
+    assert changes == {"subEnableRouting": True, "subRoutingRules": FULL,
+                       "subIncyRoutingRules": FULL}, "Incy stays switched off"  # fmt: skip
     theirs = view(subIncyRoutingRules="incy://routing/mine")
     assert "subIncyRoutingRules" not in xui_subscription.wanted("xui.sub_routing", theirs)[0]
 
@@ -179,7 +181,8 @@ def test_one_button_brings_the_profile_up_to_date_and_rollback_returns_it():
     table(app).update(subEnableRouting="true", subRoutingRules=OLD_LINK,
                       subIncyEnableRouting="true", subIncyRoutingRules=OLD_LINK)  # fmt: skip
     assert app.run("fix") == EXIT_OK
-    assert kept(app)["subRoutingRules"] == LINK and kept(app)["subIncyRoutingRules"] == LINK
+    assert full(kept(app)["subRoutingRules"])
+    assert kept(app)["subIncyRoutingRules"] == kept(app)["subRoutingRules"]
     run = last_run(app)
     assert any(f["checkId"] == "xui.sub_ipcheck" for f in run["findings"])
     assert not any(f["checkId"] == "xui.sub_ipcheck" for f in run["findingsAfter"])
