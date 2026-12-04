@@ -4,9 +4,7 @@ and certificate there, and its Reality points at them through this panel. K50: a
 KERBEROS sets up has its own domain from the start (see test_k50_reserve)."""
 
 import copy
-import inspect
 
-import pytest
 from helpers import flat, seen, typed
 from test_one_button import CHOOSE, GO, LOGIN, OUT, PANEL, titled
 from test_reserve_server import FORM, NEW, WHOIS, change_of, reserve_node, server_app
@@ -15,7 +13,6 @@ from test_xui_flow import ROLLBACK, last_run
 from kerberos.agent import AGENT_VERSION
 from kerberos.copy import t
 from kerberos.demo.xui import RESERVE_IP
-from kerberos.fixes.reserve_steal import ReserveSteal
 from kerberos.flow import EXIT_OK
 from kerberos.nodes import fake_reserve
 from kerberos.panel.xui_fake import reaches_host
@@ -117,29 +114,17 @@ def in_place_run():
     return app, term
 
 
-def test_a_reserve_in_place_is_found_and_moved_to_its_own_site():
+def test_a_reserve_in_place_is_found_and_moved_to_its_own_site_only():
+    """K50: no foreign name stays next to the domain, so there is nothing to finalize."""
     app, term = in_place_run()
     assert app.run("fix") == EXIT_OK
     assert seen(term, t("start.domain.ask")[:40]), "a reserve in place: the plain question"
     item, reality = reserve_inbound(app)
-    assert reality["target"] == STUB and reality["serverNames"][0] == DOMAIN
+    assert reality["target"] == STUB and reality["serverNames"] == [DOMAIN]
     assert app.env.xui_transport.node_stream(item["id"])["realitySettings"]["target"] == STUB
+    assert not [p for p in last_run(app)["pending"] if p.get("nodeUuid") == UUID]
     found = [f for f in last_run(app)["findingsAfter"] if f["checkId"] == "xui.reserve_sni"]
     assert found and all(f["ok"] for f in found)
-
-
-# K50: «Свой домен» keeps no foreign name anywhere. `point()` loses `keep_old` in the change
-# that does so for the main and a reserve in place; until then this one waits for it.
-KEEPS_OLD = "keep_old" in inspect.signature(ReserveSteal.point).parameters
-
-
-@pytest.mark.xfail(KEEPS_OLD, reason="needs point() without keep_old (K50)", strict=True)
-def test_a_reserve_in_place_keeps_no_foreign_name_and_nothing_to_finalize():
-    app, _term = in_place_run()
-    assert app.run("fix") == EXIT_OK
-    _item, reality = reserve_inbound(app)
-    assert reality["serverNames"] == [DOMAIN]
-    assert not [p for p in last_run(app)["pending"] if p.get("nodeUuid") == UUID]
 
 
 def test_the_check_finds_a_reserve_behind_a_foreign_site():
