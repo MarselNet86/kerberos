@@ -295,7 +295,7 @@ def test_plan_has_no_finalization_line_and_f_does_nothing():
 
 # -- UX 5, 17: 3x-ui ------------------------------------------------------------------
 def test_xui_consent_warns_about_3x_ui_and_not_about_remnawave():
-    keys = XUI_STEAL + ["d"] + list("vpn.example.com") + ["enter"]
+    keys = XUI_STEAL + ["d"] + list("home.example.com") + ["enter"]
     app, term, _code = run_fix(keys + ["enter", "esc", "esc", "q", "enter"], height=40,
                                panel_kind=None)  # fmt: skip
     consent = flat(titled(term, "consent.title")[0])

@@ -23,10 +23,10 @@ def store_of(app):
 def two_runs():
     """Two «Исправление» runs on the 3x-ui demo server: the first moves the panel to a
     secret port and path and changes the panel's subscription; the second puts the server
-    on its own domain, the panel included (K31)."""
+    on its own domain (K31), the panel staying where it is (K53)."""
     app, term = make_xui(TO_PLAN + APPLY + PANEL + ["enter"])
     assert app.run("fix") == EXIT_OK
-    app.env.terminal.feed(*(TO_PLAN + steal() + APPLY + ["enter", "enter"]))
+    app.env.terminal.feed(*(TO_PLAN + steal() + APPLY + ["enter"]))
     assert app.run("fix") == EXIT_OK
     newer, older = rollback_runs(store_of(app))
     assert newer["startedAt"] > older["startedAt"]

@@ -17,6 +17,7 @@ from rich.text import Text
 from kerberos.checks import run_checks
 from kerberos.checks.score import score
 from kerberos.copy import TEXT, t
+from kerberos.domain_rule import panel_names, refusal, refused
 from kerberos.fixes.engine import Engine
 from kerberos.fixes.journal import RunStore, iso
 from kerberos.fixes.model import is_applied
@@ -26,7 +27,6 @@ from kerberos.fixes.plan import (
     PlanItem,
     build_plan,
     follow_admin_key,
-    follow_xui_domain,
     follow_xui_reserve,
 )
 from kerberos.fixes.xui_subscription import follow as follow_xui_routing
@@ -140,10 +140,8 @@ def extra_warnings(app: App, session: Session, item: PlanItem) -> list[str]:
     On 3x-ui there is neither: the inbounds keep their config, the server its Xray.
     """
     if session.snapshot.kind == "3x-ui":
-        # K31: the panel and the links follow the server's domain.
+        # K31: the links follow the server's domain; K53: the panel keeps its own.
         domain = item.params.get("domain")
-        if item.fix_id == "xui.panel_hide" and domain:
-            return [t("fix.xui_domain.warning", domain=app.mask(domain))]
         if item.fix_id == "self_steal" and "xui.ip_only" in item.checks:
             return [t("fix.xui_links.warning", domain=app.mask(domain or "…"))]
         return []
@@ -239,13 +237,7 @@ def domain_candidates(session: Session, item: PlanItem, last: dict) -> list[tupl
     found = []
     if last.get(node.uuid):
         found.append((last[node.uuid], t("plan.domain.from.last")))
-    if session.snapshot.kind == "3x-ui":
-        # K31: the panel runs on this very server, its domain is the server's; K38: also
-        # the domain of its certificate, which the installer leaves out of webDomain.
-        cert = (session.snapshot.panel_info or {}).get("certDomain")
-        for name in (session.snapshot.panel_domain, cert):
-            if name:
-                found.append((str(name), t("plan.domain.from.panel")))
+    # K53: the panel's domain is never one, on 3x-ui neither: Reality shows it to everyone.
     found.append((node.address, t("plan.domain.from.node")))
     for host in session.snapshot.node_hosts(node):
         if not host.is_disabled and not host.is_hidden:
@@ -256,11 +248,9 @@ def domain_candidates(session: Session, item: PlanItem, last: dict) -> list[tupl
 
 def prefill_domains(app: App, session: Session, items: list[PlanItem]) -> None:
     """K25: the domain of «Свой домен» the person need not type: one that already
-    resolves to the node (§6 S7). The panel's own domain never is one."""
-    location = session.location
-    panel_domain = ((location.panel_domain if location else "") or "").lower()
-    if session.snapshot.kind == "3x-ui":
-        panel_domain = ""  # K31: on 3x-ui the panel's domain is this server's own
+    resolves to the node (§6 S7). K53: never the panel's own domain, never a name the rule
+    of a typed domain refuses (a telling word in its first label)."""
+    panels = panel_names(session.snapshot, session.location)
     taken = {i.params.get("domain") for i in items if i.fix_id == "self_steal"}
     sources: dict = session.data.setdefault("domain_from", {})
     last = last_domains(app)
@@ -269,7 +259,7 @@ def prefill_domains(app: App, session: Session, items: list[PlanItem]) -> None:
             continue
         before = dict(item.params)
         for name, source in domain_candidates(session, item, last):
-            if name == panel_domain or name in taken or not DOMAIN_RE.match(name):
+            if refused(name, panels) or name in taken or not DOMAIN_RE.match(name):
                 continue
             item.params["domain"] = name
             dns_state(app, session, item)
@@ -410,6 +400,19 @@ def choose_squads(app: App, session: Session, item: PlanItem) -> None:
             item.selected = True
 
 
+def domain_problem(app: App, session: Session, value: str) -> Optional[str]:
+    """Why a typed domain of «Свой домен» cannot go (K53): not a domain, the panel's own
+    domain, or a telling word in its first label. None: it can."""
+    value = value.strip().lower()
+    if not DOMAIN_RE.match(value):
+        return t("plan.domain.invalid")
+    found = refusal(value, panel_names(session.snapshot, session.location))
+    if found is None:
+        return None
+    key, params = found
+    return app.mask(t(key, **params))
+
+
 def ask_domain(app: App, session: Session, item: PlanItem, asked: bool = False,
                required: bool = False) -> bool:  # fmt: skip
     """The domain of «Свой домен» for one node; False: Esc. `asked`: the start screen asks
@@ -426,7 +429,7 @@ def ask_domain(app: App, session: Session, item: PlanItem, asked: bool = False,
     field = TextInput(
         t("plan.domain.label", node=app.mask(node.name if node else reserve or "")),
         hint=t("plan.domain.hint", ip=app.mask(ipv4)) if ipv4 else t("plan.domain.hint.no_ip"),
-        validate=lambda v: None if DOMAIN_RE.match(v.strip().lower()) else t("plan.domain.invalid"),
+        validate=lambda v: domain_problem(app, session, v),
         value=item.params.get("domain") or "",
     )
 
@@ -1222,7 +1225,6 @@ def step_plan(app: App, session: Session) -> Any:
 
     def body(_w: int, _height: int) -> RenderableType:
         follow_admin_key(items)
-        follow_xui_domain(items)
         follow_xui_reserve(items)
         follow_xui_routing(items)
         layout()

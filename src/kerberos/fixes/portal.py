@@ -734,40 +734,10 @@ def undo_portal(host: Any, change: Change,
 
 # -- 3x-ui: its own random port and secret path ---------------------------------------
 XUI_BIN = "/usr/local/x-ui/x-ui"
-# K31: the panel on the server's domain reads its certificate only at start.
+# K31: the panel on the server's domain read its certificate only at start. K53: the panel no
+# longer moves onto a domain; these undo what a run before v66 wrote.
 XUI_HOOK = "/etc/letsencrypt/renewal-hooks/deploy/kerberos-x-ui"
 WEB_KEYS = ("webDomain", "webCertFile", "webKeyFile")
-
-
-def live_cert(domain: str) -> tuple[str, str]:
-    return (f"/etc/letsencrypt/live/{domain}/fullchain.pem",
-            f"/etc/letsencrypt/live/{domain}/privkey.pem")  # fmt: skip
-
-
-def xui_hook(domain: str) -> str:
-    """certbot runs every deploy hook after every renewal: this one acts on its domain only."""
-    return (
-        "#!/bin/sh\n"
-        "# KERBEROS (K31): 3x-ui reads its certificate only at start. After this domain\n"
-        "# renews, SIGHUP restarts its web server; Xray keeps running.\n"
-        'case "$RENEWED_LINEAGE" in\n'
-        f"  */live/{domain}) ;;\n"
-        "  *) exit 0 ;;\n"
-        "esac\n"
-        "pid=$(systemctl show -p MainPID --value x-ui)\n"
-        '[ -n "$pid" ] && [ "$pid" != 0 ] && kill -HUP "$pid"\n'
-        "exit 0\n"
-    )
-
-
-def server_domain(engine: Any, item: Any) -> Optional[str]:
-    """The domain of this 3x-ui server (§7.6): the one its self-steal of this run put
-    Reality on, else the one the plan found (the panel's, or Reality's first name)."""
-    for change in engine.run["changes"]:
-        if (change["fixId"] == "xui.reality" and change["state"] in ("applied", "confirmed")
-                and change["params"].get("domain")):  # fmt: skip
-            return str(change["params"]["domain"])
-    return item.params.get("domain") or None
 
 
 def xui_hup(host: Any) -> bool:
@@ -812,13 +782,13 @@ class PortalXui(Runner):
         self.scheme, self.old_path = parts.scheme, parts.path or "/"
         # §7.6: 3x-ui with webDomain answers 403 to any other Host, so the link names it.
         # K38: without it, the domain of the panel's certificate: by IP the browser would
-        # refuse that certificate.
-        self.cert_domain = str(self.info.get("certDomain") or "").lower()
-        self.address = (self.location.panel_domain or self.cert_domain
+        # refuse that certificate. K53: the panel keeps its own name or IP.
+        cert_domain = str(self.info.get("certDomain") or "").lower()
+        self.address = (self.location.panel_domain or cert_domain
                         or self.session.snapshot.nodes[0].address)  # fmt: skip
 
     def params(self) -> dict:
-        return {"port": self.item.params.get("port"), "domain": self.item.params.get("domain")}
+        return {"port": self.item.params.get("port")}
 
     def save_link(self, change: Change, link: str, new_path: str) -> str:
         """Both paths are secrets of sorts: a 0600 snapshot, never run.json."""
@@ -826,50 +796,6 @@ class PortalXui(Runner):
                  "db": self.info["db"], "dbFolder": self.info.get("dbFolder", "")}  # fmt: skip
         name = f"xui-panel-{change['changeId'][:8]}"
         return save_snapshot(self.store, self.engine.run["runId"], name, value)
-
-    def domain(self) -> Optional[str]:
-        """K31: the server's domain when the panel can move to it: a certificate of it on
-        this server, and a panel whose settings KERBEROS may write. None: port and path only.
-        K38: a panel on its certificate's domain is on a domain already and stays there,
-        whatever domain «Свой домен» took (§10.10)."""
-        domain = server_domain(self.engine, self.item)
-        if not domain or self.cert_domain or domain == (self.location.panel_domain or "").lower():
-            return None
-        certs = (self.local_facts().get("certbot") or {}).get("certs") or []
-        if not any(c.get("domain") == domain for c in certs):
-            return None
-        return domain
-
-    def move_to_domain(self, change: Change, domain: str) -> bool:
-        """webDomain and the domain's certificate through the settings (before the HUP that
-        makes them count); False: a panel before v3.2, which would show its secrets."""
-        from kerberos.panel.xui import SettingsTooOld
-
-        cert, key = live_cert(domain)
-        written = {"webDomain": domain, "webCertFile": cert, "webKeyFile": key}
-        try:
-            current = self.session.panel.settings()
-        except SettingsTooOld:
-            change["details"]["domainSkipped"] = "xui_settings_old"
-            self.engine.save()
-            return False
-        except PanelError as exc:
-            raise StepFailed(exc.code) from exc
-        # The old values first: a write cut short is undone from them.
-        change["details"].update(domain=domain, web={k: current.get(k, "") for k in WEB_KEYS},
-                                 written=written)  # fmt: skip
-        self.engine.save()
-        try:
-            self.session.panel.update_settings(written)
-        except (PanelError, SettingsTooOld) as exc:
-            raise StepFailed(getattr(exc, "code", "xui_settings_old")) from exc
-        try:
-            self.host.write_text(XUI_HOOK, xui_hook(domain), 0o755)
-        except OSError as exc:
-            raise StepFailed("command_failed") from exc
-        change["details"]["hook"] = XUI_HOOK
-        self.engine.save()
-        return True
 
     def apply(self, change: Change) -> None:
         from kerberos.panel.xui import XuiClient
@@ -881,9 +807,7 @@ class PortalXui(Runner):
             "/" + new_route(self.rng) + "/")  # fmt: skip
         changes_path = new_path != self.old_path
         new_port = port or self.info.get("port")
-        domain = self.domain()
-        scheme = "https" if domain else self.scheme
-        address = domain or self.address
+        scheme, address = self.scheme, self.address
         link = f"{scheme}://{address}:{new_port}{new_path}"
         ufw = (self.local_facts().get("firewall") or {}).get("ufw") == "active" and bool(port)
         change["details"] = {
@@ -893,10 +817,6 @@ class PortalXui(Runner):
         self.engine.save()
         self.event("backup", "ok")
         self.event("apply", "running")
-        if domain and not self.move_to_domain(change, domain):
-            domain, scheme, address = None, self.scheme, self.address
-            link = f"{scheme}://{address}:{new_port}{new_path}"
-            self.save_link(change, link, new_path)
         moved = new_path if changes_path else None
         if (port or moved) and not xui_setting(self.host, self.info, port, moved):
             raise StepFailed("xui_setting_failed")
@@ -907,7 +827,7 @@ class PortalXui(Runner):
         self.event("apply", "ok")
         self.event("check", "running")
         new_api = f"{scheme}://{urlsplit(self.location.api).hostname}:{new_port}{new_path}"
-        self.new_domain = domain or self.location.panel_domain
+        self.new_domain = self.location.panel_domain
         client = XuiClient(new_api, self.env.xui_transport, self.env.clock, self.new_domain)
         self.live = client  # the panel now answers there: an undo talks to it
         client.csrf = getattr(self.session.panel, "csrf", None)

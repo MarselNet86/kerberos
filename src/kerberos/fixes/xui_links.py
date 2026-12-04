@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import Any, Callable, Optional
 
 from kerberos.fixes.panel_changes import diff_text
-from kerberos.panel.xui_model import links_on_ip
+from kerberos.panel.xui_model import advertised, link_address, links_on_ip
 
 CUSTOM = "custom"
 
@@ -27,6 +27,23 @@ def on_ip(client: Any, snapshot: Any) -> list[dict]:
     """The inbounds whose links carry an IP now, read fresh."""
     inbounds = client.inbounds()
     wanted = set(links_on_ip(inbounds, *domains_of(snapshot))["ip"])
+    return [i for i in inbounds if i["id"] in wanted]
+
+
+def to_move(client: Any, snapshot: Any, domain: str) -> list[dict]:
+    """The inbounds «Свой домен» puts on `domain`, read fresh: links on an IP (K31), and
+    (K53) links on the panel's own domain or on a name with a telling word, which leave it
+    with Reality."""
+    from kerberos.domain_rule import clean, panel_names, refused
+
+    inbounds = client.inbounds()
+    sub, web = domains_of(snapshot)
+    wanted = set(links_on_ip(inbounds, sub, web)["ip"])
+    panels = panel_names(snapshot)
+    for item in inbounds:
+        address = clean(link_address(item, sub, web)) if advertised(item) else ""
+        if address and address != domain and refused(address, panels):
+            wanted.add(item["id"])
     return [i for i in inbounds if i["id"] in wanted]
 
 

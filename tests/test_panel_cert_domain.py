@@ -1,9 +1,13 @@
-"""K38: the domain of the 3x-ui panel's certificate counts as the server's domain.
+"""K38: the domain of the 3x-ui panel's certificate is the panel's domain.
 
 Found by the owner's run on a real 3x-ui server: its installer issues the panel a
 certificate of the person's domain and leaves webDomain empty. KERBEROS saw no domain,
 asked for one, and named the panel's new link by IP, where the browser refuses the
-certificate. The person opens the panel by that domain: it is the server's domain.
+certificate. The person opens the panel by that domain.
+
+K53 (owner, 04.12): K38 also put that domain into «Свой домен», and Reality showed the
+panel's name in every ClientHello. The panel's domain is never the domain of «Свой домен»
+now: the start screen asks one, and the panel's domain typed there is refused.
 """
 
 from helpers import seen
@@ -32,19 +36,30 @@ def with_panel_cert(keys, names=(PANEL_DOMAIN,), resolves=True):
     return app, term
 
 
-def test_the_panel_domain_is_put_in_without_a_question():
-    app, term = with_panel_cert(TO_ASK + ["esc"] + GO + PANEL + OUT)  # Esc: no reserve
+def test_the_panel_domain_is_never_put_in_the_start_screen_asks():
+    app, term = with_panel_cert(TO_ASK + ["esc", "esc"] + GO + PANEL + OUT)  # no domain, reserve
     assert app.run("fix") == EXIT_OK
-    assert not asked(term), "the domain is known: nothing to ask"
+    assert asked(term), "K53: the panel's domain is no domain of «Свой домен»"
     start = titled(term, "start.title")[-1]
-    assert t("start.domain.ok", node="panel", domain=PANEL_DOMAIN) in start
+    assert t("start.domain.none", node="panel") in start
     row = next(i for i in app.session.data["plan"] if i.fix_id == "self_steal")
-    assert row.params["domain"] == PANEL_DOMAIN
-    assert app.session.data["domain_from"][row.node_uuid] == t("plan.domain.from.panel")
+    assert row.params["domain"] is None and row.node_uuid not in app.session.data["domain_from"]
+    assert app.env.xui_transport.stream(1)["realitySettings"]["serverNames"] != [PANEL_DOMAIN]
+
+
+def test_the_panel_domain_typed_at_the_question_is_refused_under_the_field():
+    keys = TO_ASK + list(PANEL_DOMAIN) + ["enter", "ctrl-u"] + list(XUI_DOMAIN) + ["enter"]
+    app, term = with_panel_cert(keys + ["esc"] + GO + PANEL + OUT)  # Esc: no reserve
+    assert app.run("fix") == EXIT_OK
+    refused = t("domain.refused.panel", example="www.example.com")
+    assert seen(term, t("input.invalid", reason=refused))
+    row = next(i for i in app.session.data["plan"] if i.fix_id == "self_steal")
+    assert row.params["domain"] == XUI_DOMAIN, "another name of the zone goes"
+    assert app.env.xui_transport.stream(1)["realitySettings"]["serverNames"] == [XUI_DOMAIN]
 
 
 def test_the_new_panel_link_names_the_domain_not_the_ip():
-    app, term = with_panel_cert(TO_ASK + ["esc"] + GO + PANEL + OUT)
+    app, term = with_panel_cert(TO_ASK + ["esc", "esc"] + GO + PANEL + OUT)
     app.run("fix")
     login = [f for f in titled(term, "s8.title") if f"https://{PANEL_DOMAIN}:" in f]
     assert login, "the person opens the panel by its domain"
@@ -52,7 +67,7 @@ def test_the_new_panel_link_names_the_domain_not_the_ip():
 
 
 def test_a_panel_on_its_certificates_domain_does_not_open_by_ip():
-    app, _term = with_panel_cert(TO_ASK + ["esc", "q", "enter"])
+    app, _term = with_panel_cert(TO_ASK + ["esc", "esc", "q", "enter"])
     app.run("fix")
     found = {f["checkId"]: f for f in app.session.data["run"]["findings"]}
     assert found["xui.panel_ip"]["ok"]

@@ -24,6 +24,7 @@ from kerberos.checks import (
     stream,
     xhttp_inbounds,
 )
+from kerberos.domain_rule import panel_names, refused
 from kerberos.fixes.model import Finding
 from kerberos.fixes.xhttp import effective, inbound_extra
 from kerberos.panel.model import Host, PanelSnapshot
@@ -283,6 +284,39 @@ def foreign_sni(data: CheckInput) -> list[Finding]:
             fix = None if shared and data.snapshot.kind != "3x-ui" else "reality.own_names"
             result.append(finding("reality.foreign_sni", node_target(item.node), not foreign,
                                   evidence, fix_id=fix if foreign else "default"))  # fmt: skip
+    return result
+
+
+@check("reality.panel_domain", "sni", "medium", "self_steal", "fix")
+def reality_panel_domain(data: CheckInput) -> list[Finding]:
+    """K53: Reality on its own site, yet on a name that gives the server away: the panel's
+    own domain (its loss would cut the way into the panel as well) or a first label with a
+    telling word (vpn, panel...). The name is in every ClientHello. «Свой домен» again, on
+    another domain, is the fix. A finding only where so: the score of a fleet stays."""
+    panels = panel_names(data.snapshot)
+    result = []
+    for item in data.nodes:
+        for inbound in reality_inbounds(data.snapshot, item.node):
+            settings = reality_settings(inbound)
+            if not LOCAL_DEST.match(str(settings.get("dest") or settings.get("target") or "")):
+                continue  # behind a foreign site: reality.foreign_sni speaks of it
+            names = [n for n in settings.get("serverNames") or [] if isinstance(n, str)]
+            telling = [n for n in names if refused(n, panels)]
+            if telling:
+                evidence = {"inbound": inbound.get("tag"), "names": telling}
+                result.append(finding("reality.panel_domain", node_target(item.node), False,
+                                      evidence))  # fmt: skip
+    # A reserve of 3x-ui on its own site (K44), seen through this panel.
+    reached = {s["uuid"] for s in data.server_keys}
+    for site in ((data.snapshot.panel_info or {}).get("reserve") or {}).get("sites") or []:
+        telling = [n for n in site["names"] if refused(n, panels)]
+        if not site["own"] or not telling:
+            continue
+        uuid = f"reserve:{site['address']}"
+        evidence = {"inbound": site["tag"], "id": site["id"], "port": site["port"],
+                    "names": telling}  # fmt: skip
+        result.append(finding("reality.panel_domain", f"node:{uuid}", False, evidence,
+                              fix_id="self_steal" if uuid in reached else None))  # fmt: skip
     return result
 
 
@@ -701,18 +735,17 @@ def xui_panel_exposed(data: CheckInput) -> list[Finding]:
                     fix_id="xui.panel_hide" if movable else None)]  # fmt: skip
 
 
-@check("xui.panel_ip", "scanning", "low", "xui.panel_hide", "fix", panels=("3x-ui",))
+@check("xui.panel_ip", "scanning", "low", None, "manual", panels=("3x-ui",))
 def xui_panel_ip(data: CheckInput) -> list[Finding]:
-    """K31: the panel opens by IP (no webDomain). KERBEROS moves it to the server's domain
-    with xui.panel_hide when the domain has a certificate here and the panel can take its
-    settings (§10.10); only a found database lets that fix run at all."""
+    """K31: the panel opens by IP (no webDomain). K53: KERBEROS no longer moves it onto the
+    domain of Reality, which is in every ClientHello: a domain of the panel's own is the
+    person's to give it."""
     info = data.snapshot.panel_info
     if not info:
         return []
     # K38: a certificate of the server's domain (the installer's) is a panel on that domain.
     ok = bool(data.snapshot.panel_domain or info.get("certDomain")) or not xui_public(info)
-    return [finding("xui.panel_ip", "panel", ok, {"listen": str(info.get("listen") or "")},
-                    fix_id="xui.panel_hide" if info.get("db") else None)]  # fmt: skip
+    return [finding("xui.panel_ip", "panel", ok, {"listen": str(info.get("listen") or "")})]
 
 
 @check("xui.ip_only", "sni", "medium", "xui.links_domain", "fix", panels=("3x-ui",))
@@ -728,16 +761,15 @@ def xui_ip_only(data: CheckInput) -> list[Finding]:
                     fix_id="xui.links_domain" if links.get("fixable") else None)]  # fmt: skip
 
 
-@check("xui.panel_tls", "scanning", "low", "xui.panel_hide", "fix", panels=("3x-ui",))
+@check("xui.panel_tls", "scanning", "low", None, "manual", panels=("3x-ui",))
 def xui_panel_tls(data: CheckInput) -> list[Finding]:
-    """The panel on all addresses without TLS: its login and password go in clear. The move
-    to the server's domain brings the domain's certificate along (K31)."""
+    """The panel on all addresses without TLS: its login and password go in clear. K53: a
+    certificate of the panel's own domain is the person's to give it."""
     info = data.snapshot.panel_info
     if not info:
         return []
     return [finding("xui.panel_tls", "panel", not (xui_public(info) and not info.get("tls")),
-                    {"tls": bool(info.get("tls"))},
-                    fix_id="xui.panel_hide" if info.get("db") else None)]  # fmt: skip
+                    {"tls": bool(info.get("tls"))})]  # fmt: skip
 
 
 @check("xui.panel_2fa", "scanning", "low", None, "manual", panels=("3x-ui",))

@@ -121,7 +121,9 @@ def test_the_end_lists_the_steps_left_with_lines_to_copy():
     app.run("fix")
     end = flat(titled(term, "done.title")[-1])
     # K37: the reserve was skipped at its question: the next run asks it again.
-    assert t("final.block.todo", n=3) in end
+    # K53: the panel on an IP and without TLS are the person's now (its own domain).
+    assert t("final.block.todo", n=5) in end
+    assert t("check.xui.panel_ip.how")[1:40] in end
     assert t("todo.xui_reserve")[:40] in end
     assert f"A {t('todo.your_domain')} → {XUI_IP}" in end, "the record for the domain"
     assert "kerberos fix" in end, "and the command to run again"
@@ -206,16 +208,15 @@ def test_a_long_task_shows_it_runs_before_it_ends():
 
 
 def test_a_server_without_its_domain_gets_one_step_for_it():
-    """K31 lab: the panel on its secret path and port waits for the domain; the end says
-    once how to give the server one."""
-    app, term = xui_fix(TO_START + GO + PANEL + OUT)
+    """K31 lab: the panel on its secret path and port has nothing to move (K53: it no
+    longer waits for a domain either); the end says once how to give the server one."""
+    app, term = xui_fix(TO_START + GO + OUT)
     table = app.env.host.databases[XUI_DB]
     table.update(webPort="40123", webBasePath="/s3cr3tpath/")
     app.env.xui_transport.base, app.env.xui_transport.port = "/s3cr3tpath/", 40123
     app.run("fix")
     items = app.session.data["plan"]
-    hide = next(i for i in items if i.fix_id == "xui.panel_hide")
-    assert hide.blocked == "need_domain"
+    assert not any(i.fix_id == "xui.panel_hide" for i in items)
     assert t("task.panel_login") not in flat(titled(term, "start.title")[-1])
     end = flat(titled(term, "done.title")[-1])
     assert end.count(f"A {t('todo.your_domain')} → {XUI_IP}") == 1

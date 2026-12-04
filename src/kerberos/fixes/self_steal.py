@@ -35,7 +35,9 @@ CHECK_PAUSE = 5
 AGENT_STEPS = ("self_steal.site", "node.letsencrypt_mount")
 # The step-5 check judges these findings, and reality.foreign_sni only for the inbounds
 # this self-steal changed: another inbound of the person keeps its own SNI.
-CHECKED = ("reality.foreign_sni", "probe.no_sni", "xui.reserve_sni")
+CHECKED = ("reality.foreign_sni", "probe.no_sni", "xui.reserve_sni", "reality.panel_domain")
+# Checks of the names of one Reality inbound: judged only where this self-steal wrote (K53).
+SNI_CHECKS = ("reality.foreign_sni", "reality.panel_domain")
 
 
 class StepFailed(Exception):
@@ -529,7 +531,7 @@ class SelfSteal:
                 if finding["target"] != self.item.target or finding["ok"]:
                     continue
                 inbound = finding["evidence"].get("inbound")
-                if check_id == "reality.foreign_sni" and inbound not in self.changed:
+                if check_id in SNI_CHECKS and inbound not in self.changed:
                     continue
                 raise StepFailed("check_failed")
 

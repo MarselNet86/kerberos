@@ -108,7 +108,9 @@ class SelfStealXui(SelfSteal):
     def links(self) -> None:
         """K31: links that carry an IP point at the domain; the subscription stays where
         it is. A panel before v3.4 has no such fields: the finding stays the person's."""
-        targets = self.panel_call(lambda: xui_links.on_ip(self.client, self.session.snapshot))
+        # K53: links on the panel's domain or on a telling name leave it with Reality.
+        targets = self.panel_call(lambda: xui_links.to_move(self.client, self.session.snapshot,
+                                                            self.domain))  # fmt: skip
         if not targets or any(i["shareAddrStrategy"] is None for i in targets):
             return
         change = self.change("xui.links_domain", "panel", {"domain": self.domain})

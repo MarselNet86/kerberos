@@ -150,7 +150,7 @@ def test_settings_turn_json_on_for_happ_with_the_probe_and_the_rules():
     view = {"subJsonEnable": False, "subJsonAutoDetect": False, "subJsonUserAgentRegex": "",
             "subJsonObservatory": "", "subJsonRules": "", "subJsonRoutingRules": "",
             "subJsonDns": ""}  # fmt: skip
-    domains = ["vpn.example.com", "spare.example.net"]
+    domains = ["home.example.com", "spare.example.net"]
     changes = xui_reserve.wanted_settings(view, PROBE, domains)
     assert changes["subJsonEnable"] is True and changes["subJsonAutoDetect"] is True
     assert changes["subJsonUserAgentRegex"] == xui_reserve.HAPP_REGEX
@@ -384,7 +384,7 @@ def adding_app(keys, **remote):
     (REMOTE, {"scheme": "https", "address": "198.51.100.20", "port": 2053, "basePath": "/secret/"}),
     ("http://203.0.113.20:2053", {"scheme": "http", "address": "203.0.113.20", "port": 2053,
                                   "basePath": "/"}),
-    ("https://vpn.example.com/a/b", {"scheme": "https", "address": "vpn.example.com",
+    ("https://home.example.com/a/b", {"scheme": "https", "address": "home.example.com",
                                      "port": 443, "basePath": "/a/b/"}),
     ("ftp://example.com/", None), ("example.com:2053", None), ("https://", None),
     ("https://example.com:99999/", None),

@@ -24,7 +24,7 @@ from kerberos.fixes.plan import build_plan
 from kerberos.flow import EXIT_OK
 from kerberos.panel.xui_model import snapshot
 
-DOMAINS = ["vpn.example.com", "spare.example.net"]
+DOMAINS = ["home.example.com", "spare.example.net"]
 OWN = ["domain:example.com", "domain:example.net"]
 MINE = [{"type": "field", "outboundTag": "block", "domain": ["domain:vk.com"]},
         {"type": "field", "outboundTag": "proxy", "port": "25"}]  # fmt: skip
